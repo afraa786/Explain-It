@@ -121,29 +121,40 @@ public class ProjectAnalysisOrchestrator {
     }
 
     private void aggregateFrameworkResult(ProjectMetadata metadata, FrameworkAnalysisResult result) {
+        metadata.setPrimaryLanguage(result.getPrimaryLanguage());
+        metadata.setFrameworkConfidence(result.getConfidence());
+        metadata.setEcosystemType(result.getEcosystemType());
+
         List<FrameworkDetectionResult> detections = result.getAllDetections();
-        if (detections == null || detections.isEmpty()) {
-            if (result.getPrimaryFramework() != null) {
-                metadata.setFrameworks(Collections.singletonList(result.getPrimaryFramework()));
-            }
-            return;
-        }
+        if (detections != null && !detections.isEmpty()) {
+            FrameworkDetectionResult detection = detections.get(0);
+            metadata.setFrameworkDetection(detection);
 
-        FrameworkDetectionResult detection = detections.get(0);
-        metadata.setFrameworkDetection(detection);
-
-        if (metadata.getLanguages() == null && detection.getAllDetectedLanguages() != null) {
-            metadata.setLanguages(detection.getAllDetectedLanguages());
-        }
-
-        if (detection.getFrameworks() != null) {
-            Set<String> frameworkNames = new LinkedHashSet<>();
-            for (DetectionResult framework : detection.getFrameworks()) {
-                if (framework.getName() != null) {
-                    frameworkNames.add(framework.getName());
+            if (detection.getAllDetectedLanguages() != null) {
+                Set<String> languages = new LinkedHashSet<>();
+                if (metadata.getLanguages() != null) {
+                    languages.addAll(metadata.getLanguages());
                 }
+                languages.addAll(detection.getAllDetectedLanguages());
+                metadata.setLanguages(new ArrayList<>(languages));
             }
-            metadata.setFrameworks(new ArrayList<>(frameworkNames));
+            if (detection.getLanguageVersion() != null
+                && !detection.getLanguageVersion().trim().isEmpty()
+                && !"Unknown".equalsIgnoreCase(detection.getLanguageVersion())) {
+                metadata.setLanguageVersion(detection.getLanguageVersion());
+            }
+
+            if (detection.getFrameworks() != null) {
+                Set<String> frameworkNames = new LinkedHashSet<>();
+                for (DetectionResult framework : detection.getFrameworks()) {
+                    if (framework.getName() != null) {
+                        frameworkNames.add(framework.getName());
+                    }
+                }
+                metadata.setFrameworks(new ArrayList<>(frameworkNames));
+            }
+        } else if (result.getPrimaryFramework() != null) {
+            metadata.setFrameworks(Collections.singletonList(result.getPrimaryFramework()));
         }
 
         String version = result.getPrimaryFrameworkVersion();
@@ -162,11 +173,22 @@ public class ProjectAnalysisOrchestrator {
         BuildInfo buildInfo = new BuildInfo();
         buildInfo.setBuildTool(result.getBuildTool());
         buildInfo.setJavaVersion(result.getJavaVersion());
-        buildInfo.setDependencies(new ArrayList<>());
+        buildInfo.setDependencies(
+            result.getDependencies() == null ? null : new ArrayList<>(result.getDependencies())
+        );
         if (existingBuildInfo != null) {
             buildInfo.setSpringBootVersion(existingBuildInfo.getSpringBootVersion());
         }
         metadata.setBuildInfo(buildInfo);
+
+        metadata.setDependencyCount(result.getDependencyCount());
+        metadata.setMultiModule(result.isMultiModule());
+        metadata.setModuleCount(result.getModuleCount());
+        if (result.getLanguageVersion() != null
+            && !result.getLanguageVersion().trim().isEmpty()
+            && !"Node.js".equalsIgnoreCase(result.getLanguageVersion())) {
+            metadata.setLanguageVersion(result.getLanguageVersion());
+        }
 
         ProjectSizeInfo sizeInfo = new ProjectSizeInfo(
             (long) (result.getProjectSizeMB() * 1024 * 1024),
@@ -184,6 +206,8 @@ public class ProjectAnalysisOrchestrator {
             entryPoints.addAll(result.getSecondaryEntryPoints());
         }
         metadata.setEntryPoints(entryPoints);
+        metadata.setEntryType(result.getEntryType());
+        metadata.setTotalEntryPoints(result.getTotalEntryPoints());
     }
 
     private void aggregateConfigResult(ProjectMetadata metadata, ConfigAnalysisResult result) {
@@ -193,6 +217,8 @@ public class ProjectAnalysisOrchestrator {
         if (result.getBuildConfigs() != null) allConfigs.addAll(result.getBuildConfigs());
         if (result.getInfrastructureConfigs() != null) allConfigs.addAll(result.getInfrastructureConfigs());
         metadata.setConfigFiles(allConfigs);
+        metadata.setTotalConfigFiles(result.getTotalConfigFiles());
+        metadata.setConfigComplexity(result.getConfigComplexity());
     }
 
     private void aggregateDataLayerResult(ProjectMetadata metadata, DataLayerAnalysisResult result) {
@@ -209,6 +235,9 @@ public class ProjectAnalysisOrchestrator {
             hints.add("Migrations: " + String.join(", ", result.getMigrationToolsDetected()));
         }
         metadata.setDataLayerHints(hints);
+        metadata.setEntityCount(result.getEntityCount());
+        metadata.setRepositoryCount(result.getRepositoryCount());
+        metadata.setConnectionPooling(result.getConnectionPooling());
     }
 
     private void aggregateSecurityResult(ProjectMetadata metadata, SecurityAnalysisResult result) {
@@ -229,6 +258,12 @@ public class ProjectAnalysisOrchestrator {
     private void aggregateApiResult(ProjectMetadata metadata, ApiAnalysisResult result) {
         metadata.setApiDetected(result.getEndpointCount() > 0);
         metadata.setApiRoutes(result.getRoutes());
+        metadata.setControllerCount(result.getControllerCount());
+        metadata.setEndpointCount(result.getEndpointCount());
+        metadata.setEndpointsByMethod(result.getEndpointsByMethod());
+        metadata.setSecuredEndpoints(result.getSecuredEndpoints());
+        metadata.setPublicEndpoints(result.getPublicEndpoints());
+        metadata.setRestMaturityLevel(result.getRestMaturityLevel());
     }
 
     private void generateSummary(ProjectMetadata metadata) {

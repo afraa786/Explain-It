@@ -1,6 +1,7 @@
 package io.explainit.dto;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
+import java.util.List;
 
 /**
  * Result from BuildInfoAnalyzer with project size, dependency count, and multi-module info.
@@ -20,6 +21,9 @@ public class BuildAnalysisResult extends AnalysisResult {
     
     @JsonProperty("dependencyCount")
     private int dependencyCount;
+
+    @JsonProperty("dependencies")
+    private List<String> dependencies;
     
     @JsonProperty("multiModule")
     private boolean multiModule;
@@ -75,6 +79,14 @@ public class BuildAnalysisResult extends AnalysisResult {
     
     public void setDependencyCount(int dependencyCount) {
         this.dependencyCount = dependencyCount;
+    }
+
+    public List<String> getDependencies() {
+        return dependencies;
+    }
+
+    public void setDependencies(List<String> dependencies) {
+        this.dependencies = dependencies;
     }
     
     public boolean isMultiModule() {

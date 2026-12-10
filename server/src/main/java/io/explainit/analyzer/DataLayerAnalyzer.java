@@ -90,6 +90,13 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
                 break;
             }
         }
+
+        for (DetectionResult d : detections) {
+            if ("Connection Pool".equals(d.getCategory())) {
+                result.setConnectionPooling(d.getName());
+                break;
+            }
+        }
         
         // Extract migration tools
         List<String> migrations = new ArrayList<>();
@@ -334,8 +341,9 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
         if (pomPath.isPresent()) {
             String content = FileScanner.readFileAsString(pomPath.get());
+            String normalizedContent = content.toLowerCase(Locale.ROOT);
             
-            if (content.contains("hikari")) {
+            if (normalizedContent.contains("hikari")) {
                 results.add(new DetectionResult(
                     "HikariCP",
                     "Connection Pool",
@@ -345,7 +353,7 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
                 ));
             }
             
-            if (content.contains("commons-dbcp")) {
+            if (normalizedContent.contains("commons-dbcp")) {
                 results.add(new DetectionResult(
                     "Apache DBCP",
                     "Connection Pool",

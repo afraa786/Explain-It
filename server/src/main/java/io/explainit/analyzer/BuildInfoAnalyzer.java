@@ -15,10 +15,6 @@ import java.util.regex.Pattern;
  */
 public class BuildInfoAnalyzer implements IProjectAnalyzer {
     
-    private static final Pattern DEPENDENCY_PATTERN = Pattern.compile(
-        "<artifactId>\\s*([^<]+)\\s*</artifactId>"
-    );
-    
     @Override
     public AnalysisResult analyze(Path projectRoot) throws Exception {
         BuildAnalysisResult result = new BuildAnalysisResult();
@@ -32,8 +28,10 @@ public class BuildInfoAnalyzer implements IProjectAnalyzer {
         result.setProjectSizeMB(ProjectSizeCalculator.bytesToMB(sizeData[0]));
         result.setTotalFileCount(sizeData[1]);
         
-        // Count dependencies
-        result.setDependencyCount(countDependencies(projectRoot));
+        // Collect dependency names and derive the count from the collected results.
+        Set<String> dependencies = collectDependencies(projectRoot);
+        result.setDependencies(new ArrayList<>(dependencies));
+        result.setDependencyCount(dependencies.size());
         
         // Detect multi-module
         result.setMultiModule(isMultiModule(projectRoot));
@@ -83,23 +81,20 @@ public class BuildInfoAnalyzer implements IProjectAnalyzer {
         Optional<Path> packageJsonPath = FileScanner.findFile(projectRoot, "package.json");
         if (packageJsonPath.isPresent()) {
             result.setBuildTool("npm");
-            result.setLanguageVersion("Node.js");
             return;
         }
         
         result.setBuildTool("Unknown");
     }
     
-    private int countDependencies(Path projectRoot) throws Exception {
-        Set<String> dependencies = new HashSet<>();
+    private Set<String> collectDependencies(Path projectRoot) throws Exception {
+        Set<String> dependencies = new LinkedHashSet<>();
         
         // Maven dependencies
         Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
         if (pomPath.isPresent()) {
-            String pomContent = FileScanner.readFileAsString(pomPath.get());
-            Matcher matcher = DEPENDENCY_PATTERN.matcher(pomContent);
-            while (matcher.find()) {
-                dependencies.add(matcher.group(1).trim());
+            for (PomParser.Dependency dependency : PomParser.parsePomDependencies(pomPath.get())) {
+                dependencies.add(dependency.groupId + ":" + dependency.artifactId);
             }
         }
         
@@ -220,7 +215,7 @@ public class BuildInfoAnalyzer implements IProjectAnalyzer {
             }
         }
 
-        return dependencies.size();
+        return dependencies;
     }
     
     private boolean isMultiModule(Path projectRoot) throws Exception {
