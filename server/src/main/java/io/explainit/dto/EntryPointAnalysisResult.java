@@ -12,6 +12,9 @@ public class EntryPointAnalysisResult extends AnalysisResult {
     
     @JsonProperty("entryType")
     private String entryType;
+
+    @JsonProperty("primaryEntryPointDetails")
+    private EntryPoint primaryEntryPointDetails;
     
     @JsonProperty("secondaryEntryPoints")
     private List<EntryPoint> secondaryEntryPoints;
@@ -37,6 +40,14 @@ public class EntryPointAnalysisResult extends AnalysisResult {
     
     public void setEntryType(String entryType) {
         this.entryType = entryType;
+    }
+
+    public EntryPoint getPrimaryEntryPointDetails() {
+        return primaryEntryPointDetails;
+    }
+
+    public void setPrimaryEntryPointDetails(EntryPoint primaryEntryPointDetails) {
+        this.primaryEntryPointDetails = primaryEntryPointDetails;
     }
     
     public List<EntryPoint> getSecondaryEntryPoints() {

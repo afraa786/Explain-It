@@ -1,63 +1,103 @@
 package io.explainit.analyzer;
 
 import io.explainit.dto.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import java.nio.file.Path;
 import java.util.*;
 
 /**
- * Central orchestrator that manages all project analyzers and aggregates results.
- * Ensures single-pass analysis without duplicate directory scanning.
- * Produces a clean, strongly-typed final ProjectMetadata.
+ * Runs each project analyzer once and aggregates its typed result.
  */
 public class ProjectAnalysisOrchestrator {
-    
-    private final List<IProjectAnalyzer> analyzers = Arrays.asList(
-        new FrameworkAnalyzer(),
-        new BuildInfoAnalyzer(),
-        new EntryPointAnalyzer(),
-        new ConfigFileAnalyzer(),
-        new DataLayerAnalyzer(),
-        new ApiAnalyzer()
-        // Add other analyzers as needed
-    );
-    
+
+    private static final Logger logger = LoggerFactory.getLogger(ProjectAnalysisOrchestrator.class);
+
+    private final List<IProjectAnalyzer> analyzers;
+
+    public ProjectAnalysisOrchestrator() {
+        this(defaultAnalyzers());
+    }
+
+    ProjectAnalysisOrchestrator(List<IProjectAnalyzer> analyzers) {
+        Objects.requireNonNull(analyzers, "analyzers must not be null");
+
+        List<IProjectAnalyzer> configuredAnalyzers = new ArrayList<>(analyzers);
+        Set<Class<?>> analyzerTypes = new HashSet<>();
+        for (IProjectAnalyzer analyzer : configuredAnalyzers) {
+            Objects.requireNonNull(analyzer, "analyzer must not be null");
+            if (!analyzerTypes.add(analyzer.getClass())) {
+                throw new IllegalArgumentException(
+                    "Analyzer type is registered more than once: " + analyzer.getClass().getName()
+                );
+            }
+        }
+        this.analyzers = Collections.unmodifiableList(configuredAnalyzers);
+    }
+
+    static List<IProjectAnalyzer> defaultAnalyzers() {
+        return Arrays.asList(
+            new LanguageAnalyzer(),
+            new FrameworkAnalyzer(),
+            new BuildInfoAnalyzer(),
+            new EntryPointAnalyzer(),
+            new ConfigFileAnalyzer(),
+            new DataLayerAnalyzer(),
+            new SecurityAnalyzer(),
+            new ApiAnalyzer(),
+            new ProjectStructureAnalyzer()
+        );
+    }
+
     /**
-     * Orchestrate a complete project analysis, invoking all analyzers once
-     * and aggregating results into a strongly-typed ProjectMetadata.
+     * Analyze a project and return its aggregated metadata.
      *
-     * @param projectRoot The root path of the project
-     * @return Complete ProjectMetadata with all analysis results
-     * @throws Exception if any analyzer fails
+     * @param projectRoot path to the project root
+     * @return the complete project metadata
+     * @throws IllegalStateException if an analyzer fails or returns an invalid result
      */
-    public ProjectMetadata analyzeProject(Path projectRoot) throws Exception {
+    public ProjectMetadata analyzeProject(Path projectRoot) {
+        Objects.requireNonNull(projectRoot, "projectRoot must not be null");
+
         ProjectMetadata metadata = new ProjectMetadata();
-        
-        // Extract project root name
-        String projectRootName = projectRoot.getFileName().toString();
-        metadata.setProjectRootName(projectRootName);
-        
-        // Invoke all analyzers and aggregate results
+        Path projectName = projectRoot.getFileName();
+        metadata.setProjectRootName(projectName == null ? projectRoot.toString() : projectName.toString());
+
         for (IProjectAnalyzer analyzer : analyzers) {
             try {
                 AnalysisResult result = analyzer.analyze(projectRoot);
+                if (result == null) {
+                    throw new IllegalStateException("Analyzer returned no result");
+                }
+                if (!result.isSuccess()) {
+                    throw new IllegalStateException(
+                        result.getMessage() == null ? "Analyzer reported failure" : result.getMessage()
+                    );
+                }
                 aggregateResult(metadata, result);
             } catch (Exception e) {
-                // Log but continue with other analyzers
-                System.err.println("Analyzer failed: " + e.getMessage());
+                logger.error(
+                    "Analyzer {} failed while analyzing project {}",
+                    analyzer.getClass().getSimpleName(),
+                    projectRoot,
+                    e
+                );
+                throw new IllegalStateException(
+                    "Project analysis failed in analyzer " + analyzer.getClass().getSimpleName(),
+                    e
+                );
             }
         }
-        
-        // Generate comprehensive summary
+
         generateSummary(metadata);
-        
         return metadata;
     }
-    
-    /**
-     * Aggregate individual analyzer results into ProjectMetadata.
-     */
+
     private void aggregateResult(ProjectMetadata metadata, AnalysisResult result) {
-        if (result instanceof FrameworkAnalysisResult) {
+        if (result instanceof LanguageAnalysisResult) {
+            metadata.setLanguages(((LanguageAnalysisResult) result).getLanguages());
+        } else if (result instanceof FrameworkAnalysisResult) {
             aggregateFrameworkResult(metadata, (FrameworkAnalysisResult) result);
         } else if (result instanceof BuildAnalysisResult) {
             aggregateBuildResult(metadata, (BuildAnalysisResult) result);
@@ -67,65 +107,97 @@ public class ProjectAnalysisOrchestrator {
             aggregateConfigResult(metadata, (ConfigAnalysisResult) result);
         } else if (result instanceof DataLayerAnalysisResult) {
             aggregateDataLayerResult(metadata, (DataLayerAnalysisResult) result);
+        } else if (result instanceof SecurityAnalysisResult) {
+            aggregateSecurityResult(metadata, (SecurityAnalysisResult) result);
         } else if (result instanceof ApiAnalysisResult) {
             aggregateApiResult(metadata, (ApiAnalysisResult) result);
+        } else if (result instanceof ProjectStructureAnalysisResult) {
+            metadata.setProjectStructure(((ProjectStructureAnalysisResult) result).getProjectStructure());
+        } else {
+            throw new IllegalStateException(
+                "Unsupported analyzer result type: " + result.getClass().getName()
+            );
         }
     }
-    
+
     private void aggregateFrameworkResult(ProjectMetadata metadata, FrameworkAnalysisResult result) {
-        // Store full framework detection result
-        if (result.getAllDetections() != null && !result.getAllDetections().isEmpty()) {
-            metadata.setFrameworkDetection(result.getAllDetections().get(0));
+        List<FrameworkDetectionResult> detections = result.getAllDetections();
+        if (detections == null || detections.isEmpty()) {
+            if (result.getPrimaryFramework() != null) {
+                metadata.setFrameworks(Collections.singletonList(result.getPrimaryFramework()));
+            }
+            return;
         }
-        
-        // Set languages and frameworks
-        if (result.getPrimaryLanguage() != null) {
-            metadata.setLanguages(Arrays.asList(result.getPrimaryLanguage()));
+
+        FrameworkDetectionResult detection = detections.get(0);
+        metadata.setFrameworkDetection(detection);
+
+        if (metadata.getLanguages() == null && detection.getAllDetectedLanguages() != null) {
+            metadata.setLanguages(detection.getAllDetectedLanguages());
         }
-        if (result.getPrimaryFramework() != null) {
-            metadata.setFrameworks(Arrays.asList(result.getPrimaryFramework()));
+
+        if (detection.getFrameworks() != null) {
+            Set<String> frameworkNames = new LinkedHashSet<>();
+            for (DetectionResult framework : detection.getFrameworks()) {
+                if (framework.getName() != null) {
+                    frameworkNames.add(framework.getName());
+                }
+            }
+            metadata.setFrameworks(new ArrayList<>(frameworkNames));
+        }
+
+        String version = result.getPrimaryFrameworkVersion();
+        if (version != null && !version.trim().isEmpty() && !"Unknown".equalsIgnoreCase(version)) {
+            BuildInfo buildInfo = metadata.getBuildInfo();
+            if (buildInfo == null) {
+                buildInfo = new BuildInfo();
+                metadata.setBuildInfo(buildInfo);
+            }
+            buildInfo.setSpringBootVersion(version);
         }
     }
-    
+
     private void aggregateBuildResult(ProjectMetadata metadata, BuildAnalysisResult result) {
+        BuildInfo existingBuildInfo = metadata.getBuildInfo();
         BuildInfo buildInfo = new BuildInfo();
         buildInfo.setBuildTool(result.getBuildTool());
         buildInfo.setJavaVersion(result.getJavaVersion());
         buildInfo.setDependencies(new ArrayList<>());
+        if (existingBuildInfo != null) {
+            buildInfo.setSpringBootVersion(existingBuildInfo.getSpringBootVersion());
+        }
         metadata.setBuildInfo(buildInfo);
-        
-        // Also store size info in ProjectMetadata
+
         ProjectSizeInfo sizeInfo = new ProjectSizeInfo(
-            (long)(result.getProjectSizeMB() * 1024 * 1024),
+            (long) (result.getProjectSizeMB() * 1024 * 1024),
             result.getTotalFileCount()
         );
         metadata.setProjectSize(sizeInfo);
     }
-    
+
     private void aggregateEntryPointResult(ProjectMetadata metadata, EntryPointAnalysisResult result) {
-        // Create entry point list from result
         List<EntryPoint> entryPoints = new ArrayList<>();
+        if (result.getPrimaryEntryPointDetails() != null) {
+            entryPoints.add(result.getPrimaryEntryPointDetails());
+        }
         if (result.getSecondaryEntryPoints() != null) {
             entryPoints.addAll(result.getSecondaryEntryPoints());
         }
         metadata.setEntryPoints(entryPoints);
     }
-    
+
     private void aggregateConfigResult(ProjectMetadata metadata, ConfigAnalysisResult result) {
-        // Combine all configs into single list
         List<ConfigFile> allConfigs = new ArrayList<>();
         if (result.getRuntimeConfigs() != null) allConfigs.addAll(result.getRuntimeConfigs());
         if (result.getSecurityConfigs() != null) allConfigs.addAll(result.getSecurityConfigs());
         if (result.getBuildConfigs() != null) allConfigs.addAll(result.getBuildConfigs());
         if (result.getInfrastructureConfigs() != null) allConfigs.addAll(result.getInfrastructureConfigs());
-        
         metadata.setConfigFiles(allConfigs);
     }
-    
+
     private void aggregateDataLayerResult(ProjectMetadata metadata, DataLayerAnalysisResult result) {
         metadata.setDataLayerDetections(result.getDetections());
-        
-        // Set hints based on detections
+
         List<String> hints = new ArrayList<>();
         if (result.getDatabase() != null) {
             hints.add("Database: " + result.getDatabase());
@@ -138,39 +210,42 @@ public class ProjectAnalysisOrchestrator {
         }
         metadata.setDataLayerHints(hints);
     }
-    
+
+    private void aggregateSecurityResult(ProjectMetadata metadata, SecurityAnalysisResult result) {
+        List<DetectionResult> detections = result.getDetections();
+        metadata.setSecurityDetections(detections);
+
+        List<String> hints = new ArrayList<>();
+        if (detections != null) {
+            for (DetectionResult detection : detections) {
+                if (detection.getName() != null) {
+                    hints.add(detection.getName());
+                }
+            }
+        }
+        metadata.setSecurityHints(hints);
+    }
+
     private void aggregateApiResult(ProjectMetadata metadata, ApiAnalysisResult result) {
         metadata.setApiDetected(result.getEndpointCount() > 0);
         metadata.setApiRoutes(result.getRoutes());
     }
-    
-    /**
-     * Generate a comprehensive summary including all key metrics.
-     */
+
     private void generateSummary(ProjectMetadata metadata) {
         StringBuilder summary = new StringBuilder();
-        
-        // Project name
+
         if (metadata.getProjectRootName() != null && !metadata.getProjectRootName().isEmpty()) {
             summary.append("Project: ").append(metadata.getProjectRootName());
         }
-        
-        // Language
         if (metadata.getLanguages() != null && !metadata.getLanguages().isEmpty()) {
             summary.append(" | Language: ").append(metadata.getLanguages().get(0));
         }
-        
-        // Framework
         if (metadata.getFrameworks() != null && !metadata.getFrameworks().isEmpty()) {
             summary.append(" | Framework: ").append(metadata.getFrameworks().get(0));
         }
-        
-        // Build tool
         if (metadata.getBuildInfo() != null && metadata.getBuildInfo().getBuildTool() != null) {
             summary.append(" | Build: ").append(metadata.getBuildInfo().getBuildTool());
         }
-        
-        // Project size
         if (metadata.getProjectSize() != null) {
             summary.append(" | Size: ")
                 .append(metadata.getProjectSize().getTotalSizeMB())
@@ -178,19 +253,13 @@ public class ProjectAnalysisOrchestrator {
                 .append(metadata.getProjectSize().getTotalFileCount())
                 .append(" files)");
         }
-        
-        // Entry points
         if (metadata.getEntryPoints() != null && !metadata.getEntryPoints().isEmpty()) {
             summary.append(" | Entry Points: ").append(metadata.getEntryPoints().size());
         }
-        
-        // APIs
-        if (metadata.isApiDetected()) {
-            if (metadata.getApiRoutes() != null) {
-                summary.append(" | API Endpoints: ").append(metadata.getApiRoutes().size());
-            }
+        if (metadata.isApiDetected() && metadata.getApiRoutes() != null) {
+            summary.append(" | API Endpoints: ").append(metadata.getApiRoutes().size());
         }
-        
+
         metadata.setSummary(summary.toString());
     }
 }

@@ -1,7 +1,7 @@
 package io.explainit.analyzer;
 
-import io.explainit.dto.AnalysisResult;
 import io.explainit.dto.DetectionResult;
+import io.explainit.dto.SecurityAnalysisResult;
 import io.explainit.util.FileScanner;
 import io.explainit.util.PomParser;
 import java.io.IOException;
@@ -60,8 +60,8 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
     );
     
     @Override
-    public AnalysisResult analyze(Path projectRoot) throws Exception {
-        AnalysisResult result = new AnalysisResult("Security");
+    public SecurityAnalysisResult analyze(Path projectRoot) throws Exception {
+        SecurityAnalysisResult result = new SecurityAnalysisResult();
         List<DetectionResult> securityDetections = new ArrayList<>();
         
         // Detect authentication mechanisms
@@ -76,6 +76,7 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         // Detect security configuration files
         securityDetections.addAll(detectSecurityConfigs(projectRoot));
         
+        result.setDetections(securityDetections);
         result.setSuccess(true);
         return result;
     }

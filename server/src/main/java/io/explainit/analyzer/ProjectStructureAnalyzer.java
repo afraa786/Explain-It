@@ -1,6 +1,6 @@
 package io.explainit.analyzer;
 
-import io.explainit.dto.AnalysisResult;
+import io.explainit.dto.ProjectStructureAnalysisResult;
 import io.explainit.dto.ProjectStructure;
 import io.explainit.util.FileScanner;
 import java.nio.file.Path;
@@ -11,8 +11,8 @@ import java.nio.file.Path;
 public class ProjectStructureAnalyzer implements IProjectAnalyzer {
     
     @Override
-    public AnalysisResult analyze(Path projectRoot) throws Exception {
-        AnalysisResult result = new AnalysisResult("ProjectStructure");
+    public ProjectStructureAnalysisResult analyze(Path projectRoot) throws Exception {
+        ProjectStructureAnalysisResult result = new ProjectStructureAnalysisResult();
         
         ProjectStructure structure = new ProjectStructure();
         
@@ -61,6 +61,7 @@ public class ProjectStructureAnalyzer implements IProjectAnalyzer {
         
         structure.setRootPath(projectRoot.toString());
         
+        result.setProjectStructure(structure);
         result.setSuccess(true);
         return result;
     }

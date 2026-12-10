@@ -41,6 +41,7 @@ public class EntryPointAnalyzer implements IProjectAnalyzer {
         if (primaryEntry == null) {
             EntryPoint mainEntry = findMainMethodEntry(javaFiles);
             if (mainEntry != null) {
+                primaryEntry = mainEntry;
                 result.setPrimaryEntryPoint(mainEntry.getClassName());
                 result.setEntryType("JAVA_MAIN");
                 entryPoints.add(mainEntry);
@@ -53,6 +54,12 @@ public class EntryPointAnalyzer implements IProjectAnalyzer {
         // Also detect controller entry points
         findControllerEntryPoints(javaFiles, entryPoints);
         
+        if (primaryEntry == null && !entryPoints.isEmpty()) {
+            primaryEntry = entryPoints.get(0);
+            result.setPrimaryEntryPoint(primaryEntry.getClassName());
+            result.setEntryType(primaryEntry.getType());
+        }
+        result.setPrimaryEntryPointDetails(primaryEntry);
         result.setSecondaryEntryPoints(entryPoints.size() > 1 ? entryPoints.subList(1, entryPoints.size()) : new ArrayList<>());
         result.setTotalEntryPoints(entryPoints.size());
         result.setSuccess(true);
