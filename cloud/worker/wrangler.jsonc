@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "explainit-beta-dev",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-11-20",
+  "send_metrics": false,
+  "ai": { "binding": "AI" },
+  "vars": { "ALLOWED_ORIGIN": "http://localhost:5173", "ENVIRONMENT": "development" },
+  "durable_objects": {
+    "bindings": [{ "name": "QUOTAS", "class_name": "QuotaGate" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["QuotaGate"] }],
+  "env": {
+    "production": {
+      "name": "explainit-beta",
+      "ai": { "binding": "AI" },
+      "vars": { "ALLOWED_ORIGIN": "", "ENVIRONMENT": "production" },
+      "durable_objects": {
+        "bindings": [{ "name": "QUOTAS", "class_name": "QuotaGate" }]
+      }
+    }
+  }
+}
