@@ -123,7 +123,12 @@ public final class DashboardController {
     private Query readQuery(HttpServletRequest request) throws IOException {
         byte[] body = request.getInputStream().readNBytes(8193);
         if (body.length > 8192) throw new IllegalArgumentException("Request too large.");
-        Query query = new ObjectMapper().readValue(body, Query.class);
+        Query query;
+        try {
+            query = new ObjectMapper().readValue(body, Query.class);
+        } catch (tools.jackson.core.JacksonException e) {
+            throw new IllegalArgumentException("Invalid JSON.", e);
+        }
         if (query == null || query.question() == null || query.question().isBlank()
             || query.question().length() > 2000) throw new IllegalArgumentException("Invalid question.");
         return query;

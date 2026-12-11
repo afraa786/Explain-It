@@ -14,8 +14,7 @@ type Snapshot = {
 };
 type SearchResult = { snippets: { path: string; startLine: number; endLine: number; content: string }[]; warnings: string[] };
 type Answer = { status: string; text: string };
-const api = import.meta.env.VITE_API_URL || 'http://localhost:8080/api/explain';
-const dashboardApi = api.replace(/\/api\/explain\/?$/, '/api/dashboard');
+const dashboardApi = 'http://127.0.0.1:8080/api/dashboard';
 
 function CopyCommand({ command }: { command: string }) {
   const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');

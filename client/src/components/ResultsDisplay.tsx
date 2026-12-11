@@ -26,19 +26,19 @@ export default function ResultsDisplay({ result, onReset }: ResultsDisplayProps)
 
   const {
     projectType,
-    languages,
-    frameworks,
     summary,
-    entryPoints,
-    apiRoutes,
-    buildInfo,
-    projectStructure,
     projectSize,
     securityHints,
     securityDetections,
     dataLayerHints,
     dataLayerDetections
   } = metadata;
+  const languages = metadata.languages ?? metadata.detectedLanguages;
+  const frameworks = metadata.frameworks ?? metadata.detectedFrameworks;
+  const entryPoints = metadata.entryPoints ?? result.entryPoints;
+  const apiRoutes = metadata.apiRoutes ?? result.apiRoutes;
+  const buildInfo = metadata.buildInfo ?? result.buildInfo;
+  const projectStructure = metadata.projectStructure ?? result.projectStructure;
 
   return (
     <div className="max-w-5xl mx-auto px-6 py-12 text-white">

@@ -13,7 +13,7 @@ export default function EntryPoints({ entryPoints }: EntryPointsProps) {
           <div key={index} className="space-y-2">
             <div>
               <span className="text-[#a3a3a3] text-sm">File:</span>
-              <p className="text-[#e5e5e5] font-mono text-sm">{entry.file}</p>
+              <p className="text-[#e5e5e5] font-mono text-sm">{entry.filePath}</p>
             </div>
             <div>
               <span className="text-[#a3a3a3] text-sm">Class:</span>
@@ -23,7 +23,7 @@ export default function EntryPoints({ entryPoints }: EntryPointsProps) {
             </div>
             <div>
               <span className="text-[#a3a3a3] text-sm">Method:</span>
-              <p className="text-[#e5e5e5] font-mono text-sm">{entry.method}</p>
+              <p className="text-[#e5e5e5] font-mono text-sm">{entry.methodName}</p>
             </div>
             {index < entryPoints.length - 1 && (
               <div className="border-t border-[#2a2a2a] mt-4" />
