@@ -6,12 +6,17 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 public interface LocalInference {
+    int MAX_PROMPT_UTF8_BYTES = 6000;
     Pattern MODEL_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?");
     Pattern CLOUD_NAME = Pattern.compile("(^|[-:._/])cloud($|[-:._/])");
 
-    record Model(String name, boolean local) {
+    record Model(String name, boolean local, String digest) {
         public Model {
             Objects.requireNonNull(name, "name");
+        }
+
+        public Model(String name, boolean local) {
+            this(name, local, null);
         }
     }
 
@@ -29,6 +34,11 @@ public interface LocalInference {
     List<Model> listModels() throws InferenceException, InterruptedException;
 
     String complete(String model, List<Message> messages) throws InferenceException, InterruptedException;
+
+    default String completeJson(String model, List<Message> messages)
+        throws InferenceException, InterruptedException {
+        return complete(model, messages);
+    }
 
     static String validateModelName(String value) {
         if (value == null || value.isBlank() || !MODEL_NAME.matcher(value).matches()

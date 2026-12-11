@@ -5,28 +5,18 @@ import io.explainit.indexing.IndexedFile;
 import io.explainit.indexing.IndexedProject;
 import io.explainit.indexing.IndexedRelationship;
 import io.explainit.indexing.IndexedSymbol;
+import io.explainit.indexing.VerifiedSource;
 import io.explainit.discovery.DiscoveredProject;
 import io.explainit.discovery.DiscoveryStatus;
 import io.explainit.discovery.ProjectDiscoveryResult;
 import io.explainit.discovery.ProjectDiscoveryService;
-import io.explainit.util.FileTraversalPolicy;
-import io.explainit.util.SensitiveFilePolicy;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -38,7 +28,6 @@ import java.util.regex.Pattern;
 public final class IndexEvidenceRetriever implements EvidenceRetriever {
     private static final int MAX_FILES = 128;
     private static final long MAX_BYTES = 16L * 1024 * 1024;
-    private static final int MAX_FILE_BYTES = (int) FileTraversalPolicy.defaults().getMaxTextFileBytes();
     private static final int MAX_SNIPPETS = 6;
     private static final int MAX_LINE_CHARS = 240;
     private static final Pattern WORD = Pattern.compile("[A-Za-z0-9_]+");
@@ -48,7 +37,6 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
         "use", "was", "have", "has", "about", "explain", "project", "file", "files",
         "class", "classes", "method", "methods", "configured");
     private final CodeIndexService index;
-    private final SensitiveFilePolicy sensitive = new SensitiveFilePolicy();
 
     public IndexEvidenceRetriever(CodeIndexService index) {
         this.index = index;
@@ -139,7 +127,7 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
             bytes += candidate.file().getSize();
             String text;
             try {
-                text = readVerified(root, candidate.file());
+                text = VerifiedSource.read(root, candidate.file());
             } catch (IOException | SecurityException e) {
                 stale = true;
                 continue;
@@ -173,7 +161,9 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
             StringBuilder content = new StringBuilder();
             for (int i = start; i <= end; i++) {
                 String line = lines[i].endsWith("\r") ? lines[i].substring(0, lines[i].length() - 1) : lines[i];
-                if (line.length() > MAX_LINE_CHARS) line = line.substring(0, MAX_LINE_CHARS) + " ...[truncated]";
+                if (line.length() > MAX_LINE_CHARS) {
+                    line = line.substring(0, MAX_LINE_CHARS) + Snippet.TRUNCATION_MARKER;
+                }
                 content.append(i + 1).append(": ").append(line).append('\n');
             }
             matches.add(new RankedSnippet(candidate.score() + bestScore,
@@ -183,43 +173,6 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
         matches.sort(Comparator.comparingInt(RankedSnippet::score).reversed()
             .thenComparing(value -> value.snippet().path()));
         return new Result(matches.stream().limit(MAX_SNIPPETS).map(RankedSnippet::snippet).toList(), warnings);
-    }
-
-    private String readVerified(Path root, IndexedFile file) throws IOException {
-        String relative = file.getRelativePath();
-        if (relative.chars().anyMatch(Character::isISOControl) || relative.contains(":") || relative.contains("`")) {
-            throw new IOException("Unsafe indexed path.");
-        }
-        Path path = Path.of(relative.replace('/', java.io.File.separatorChar));
-        if (path.isAbsolute() || !path.normalize().equals(path) || path.startsWith("..")
-            || sensitive.isSensitive(path)) throw new IOException("Unsafe indexed path.");
-        Path current = root;
-        for (Path part : path) {
-            current = current.resolve(part);
-            if (Files.isSymbolicLink(current)) throw new IOException("Symbolic link in indexed path.");
-        }
-        Path resolved = current.normalize();
-        if (!resolved.startsWith(root) || !resolved.toRealPath().equals(resolved)
-            || !Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("Indexed file is outside the project.");
-        }
-        if (file.getSize() > MAX_FILE_BYTES) throw new IOException("Indexed file is too large.");
-        byte[] content;
-        try (InputStream input = Files.newInputStream(resolved, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
-            content = input.readNBytes((int) file.getSize() + 1);
-        }
-        if (content.length > MAX_FILE_BYTES || content.length != file.getSize()
-            || !sha256(content).equals(file.getHash())) throw new IOException("Indexed file has changed.");
-        return StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-            .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(content)).toString();
-    }
-
-    private static String sha256(byte[] content) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(content));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is unavailable.", e);
-        }
     }
 
     private static Set<String> words(String text) {

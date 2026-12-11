@@ -26,7 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 final class CodeIndexStore {
     private static final String DIRECTORY = ".explainit";
     private static final String DATABASE = "code-index.sqlite";
-    private static final int VERSION = 1;
+    private static final int VERSION = 2;
     private static final List<String> TABLES = List.of("files", "symbols", "relationships", "issues");
     private final ObjectMapper mapper = new ObjectMapper();
 
@@ -157,7 +157,10 @@ final class CodeIndexStore {
             connection.setAutoCommit(false);
             try {
                 if (created) initialize(connection, root);
-                else validateDatabase(connection, root);
+                else {
+                    validateDatabase(connection, root);
+                    migrate(connection);
+                }
                 ProjectData meta = new ProjectData(project.getId(), project.getName(), project.getRelativePath(),
                     project.getEcosystem(), project.getStatus(), project.isContainer(),
                     project.getFiles().size(), project.getSymbols().size(),
@@ -230,7 +233,7 @@ final class CodeIndexStore {
         }
     }
 
-    private Path database(Path root, boolean createDirectory) throws IOException {
+    Path database(Path root, boolean createDirectory) throws IOException {
         Path directory = root.resolve(DIRECTORY);
         if (Files.notExists(directory, LinkOption.NOFOLLOW_LINKS)) {
             if (!createDirectory) return null;
@@ -253,7 +256,7 @@ final class CodeIndexStore {
         return path;
     }
 
-    private Connection open(Path database) throws SQLException {
+    Connection open(Path database) throws SQLException {
         Connection connection = DriverManager.getConnection("jdbc:sqlite:" + database.toAbsolutePath());
         try (Statement statement = connection.createStatement()) {
             statement.execute("PRAGMA busy_timeout=5000");
@@ -275,6 +278,7 @@ final class CodeIndexStore {
                     + "payload TEXT NOT NULL, PRIMARY KEY(project_id,item_key), "
                     + "FOREIGN KEY(project_id) REFERENCES snapshots(id) ON DELETE CASCADE)");
             }
+            createEmbeddings(statement);
             statement.execute("PRAGMA user_version=" + VERSION);
         }
         try (PreparedStatement statement = connection.prepareStatement("INSERT INTO store_info(root) VALUES (?)")) {
@@ -283,7 +287,7 @@ final class CodeIndexStore {
         }
     }
 
-    private void validateDatabase(Connection connection, Path root) throws SQLException, IOException {
+    void validateDatabase(Connection connection, Path root) throws SQLException, IOException {
         try (Statement statement = connection.createStatement();
              ResultSet result = statement.executeQuery("PRAGMA quick_check")) {
             if (!result.next() || !"ok".equals(result.getString(1))) {
@@ -292,10 +296,11 @@ final class CodeIndexStore {
         }
         try (Statement statement = connection.createStatement();
              ResultSet result = statement.executeQuery("PRAGMA user_version")) {
-            if (!result.next() || result.getInt(1) != VERSION) {
+            if (!result.next() || (result.getInt(1) != 1 && result.getInt(1) != VERSION)) {
                 throw new IOException("Stored code index has an unsupported format.");
             }
         }
+
         try (Statement statement = connection.createStatement();
              ResultSet result = statement.executeQuery("PRAGMA foreign_key_check")) {
             if (result.next()) {
@@ -308,6 +313,35 @@ final class CodeIndexStore {
                 throw new IOException("Stored code index belongs to a different project directory.");
             }
         }
+    }
+
+    void migrate(Connection connection) throws SQLException, IOException {
+        try (Statement statement = connection.createStatement();
+             ResultSet result = statement.executeQuery("PRAGMA user_version")) {
+            if (!result.next()) throw new IOException("Stored code index version is missing.");
+            int version = result.getInt(1);
+            if (version == VERSION) return;
+            if (version != 1) throw new IOException("Stored code index has an unsupported format.");
+        }
+        try (Statement statement = connection.createStatement()) {
+            createEmbeddings(statement);
+            statement.execute("PRAGMA user_version=" + VERSION);
+        }
+    }
+
+    private void createEmbeddings(Statement statement) throws SQLException {
+        statement.execute("CREATE TABLE embeddings ("
+            + "project_id TEXT NOT NULL, file_id TEXT NOT NULL, source_hash TEXT NOT NULL, "
+            + "chunk_id TEXT NOT NULL, chunk_version INTEGER NOT NULL CHECK(chunk_version > 0), "
+            + "start_line INTEGER NOT NULL CHECK(start_line > 0), "
+            + "end_line INTEGER NOT NULL CHECK(end_line >= start_line), "
+            + "model TEXT NOT NULL, model_digest TEXT, dimensions INTEGER NOT NULL "
+            + "CHECK(dimensions > 0 AND dimensions <= 8192), vector BLOB NOT NULL "
+            + "CHECK(length(vector) = dimensions * 4), snapshot_generation INTEGER NOT NULL "
+            + "CHECK(snapshot_generation > 0), created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, "
+            + "PRIMARY KEY(project_id,file_id,chunk_id), "
+            + "FOREIGN KEY(project_id) REFERENCES snapshots(id) ON DELETE CASCADE)");
+        statement.execute("CREATE INDEX embeddings_model ON embeddings(project_id,model,model_digest,dimensions,chunk_version)");
     }
 
     private String rootIdentity(Path root) {

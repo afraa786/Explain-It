@@ -6,11 +6,13 @@ import io.explainit.discovery.ProjectDiscoveryResult;
 import io.explainit.discovery.ProjectDiscoveryService;
 import io.explainit.indexing.CodeIndexService;
 import io.explainit.indexing.IndexedProject;
+import io.explainit.indexing.EmbeddingGenerationService;
+import io.explainit.indexing.SemanticIndexer;
 import io.explainit.inference.InferenceException;
 import io.explainit.inference.LocalInferenceConfiguration;
 import io.explainit.inference.OllamaClient;
 import io.explainit.qa.GroundedAnswerService;
-import io.explainit.qa.IndexEvidenceRetriever;
+import io.explainit.qa.HybridEvidenceRetriever;
 import io.explainit.qa.IndexUnavailableException;
 import io.explainit.qa.QuestionAnswerer;
 import java.io.BufferedReader;
@@ -22,6 +24,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 import picocli.CommandLine;
 
 final class InteractiveRepl {
@@ -36,11 +39,29 @@ final class InteractiveRepl {
     private final QuestionAnswerer answerer;
     private final DoctorCommand doctor;
     private final boolean handleShutdown;
+    private final Supplier<SemanticIndexer> semanticIndexer;
+    private final Supplier<String> semanticStatus;
     private final List<QuestionAnswerer.Turn> history = new ArrayList<>();
 
     InteractiveRepl(Reader input, PrintWriter out, PrintWriter err, Path project,
                     CodeIndexService index, ProjectDiscoveryService discovery,
                     QuestionAnswerer answerer, DoctorCommand doctor, boolean handleShutdown) {
+        this(input, out, err, project, index, discovery, answerer, doctor, handleShutdown,
+            EmbeddingGenerationService::create);
+    }
+
+    InteractiveRepl(Reader input, PrintWriter out, PrintWriter err, Path project,
+                    CodeIndexService index, ProjectDiscoveryService discovery,
+                    QuestionAnswerer answerer, DoctorCommand doctor, boolean handleShutdown,
+                    Supplier<SemanticIndexer> semanticIndexer) {
+        this(input, out, err, project, index, discovery, answerer, doctor, handleShutdown, semanticIndexer,
+            () -> "Semantic retrieval: not checked; lexical fallback is available");
+    }
+
+    InteractiveRepl(Reader input, PrintWriter out, PrintWriter err, Path project,
+                    CodeIndexService index, ProjectDiscoveryService discovery,
+                    QuestionAnswerer answerer, DoctorCommand doctor, boolean handleShutdown,
+                    Supplier<SemanticIndexer> semanticIndexer, Supplier<String> semanticStatus) {
         this.input = new BufferedReader(input);
         this.out = out;
         this.err = err;
@@ -50,15 +71,19 @@ final class InteractiveRepl {
         this.answerer = answerer;
         this.doctor = doctor;
         this.handleShutdown = handleShutdown;
+        this.semanticIndexer = semanticIndexer;
+        this.semanticStatus = semanticStatus;
     }
 
     static InteractiveRepl create(Reader input, PrintWriter out, PrintWriter err) {
         CodeIndexService index = new CodeIndexService();
+        HybridEvidenceRetriever retriever = HybridEvidenceRetriever.create(index);
         QuestionAnswerer answerer = new GroundedAnswerService(
-            new IndexEvidenceRetriever(index), new OllamaClient(),
+            retriever, new OllamaClient(),
             () -> LocalInferenceConfiguration.fromEnvironment().model());
         return new InteractiveRepl(input, out, err, Path.of("."), index,
-            new ProjectDiscoveryService(), answerer, new DoctorCommand(), true);
+            new ProjectDiscoveryService(), answerer, new DoctorCommand(), true,
+            EmbeddingGenerationService::create, () -> retriever.status(Path.of(".")));
     }
 
     int run() {
@@ -73,6 +98,7 @@ final class InteractiveRepl {
         try {
             out.println("Explain-It interactive assistant. Type /help for commands.");
             showStatus();
+            if (!indexIfMissing()) return 0;
             while (true) {
                 out.print("explainit> ");
                 out.flush();
@@ -87,7 +113,12 @@ final class InteractiveRepl {
                     switch (trimmed.toLowerCase(Locale.ROOT)) {
                         case "/help" -> printHelp();
                         case "/status" -> showStatus();
-                        case "/index" -> refreshIndex();
+                        case "/index" -> {
+                            if (!refreshIndex(false)) return 0;
+                        }
+                        case "/retry-embeddings" -> {
+                            if (!refreshIndex(true)) return 0;
+                        }
                         case "/clear" -> {
                             history.clear();
                             out.println("Conversation context cleared.");
@@ -144,7 +175,7 @@ final class InteractiveRepl {
             try {
                 Optional<IndexedProject> saved = index.restoreProject(project);
                 if (saved.isEmpty()) {
-                    out.println("Index: missing. Run /index.");
+                    out.println("Index: missing. It will be created on startup; use /index to refresh.");
                 } else {
                     IndexedProject snapshot = saved.get();
                     out.printf("Index: %s (%d files, %d symbols)%n",
@@ -159,6 +190,7 @@ final class InteractiveRepl {
                     + "). Run /index; if corrupt, back it up and remove it manually.");
             }
         }
+        out.println(semanticStatus.get());
         CommandLine check = new CommandLine(doctor);
         check.setOut(out);
         check.setErr(err);
@@ -173,18 +205,37 @@ final class InteractiveRepl {
             .findFirst();
     }
 
-    private void refreshIndex() {
+    private boolean indexIfMissing() {
+        ProjectDiscoveryResult found = discovery.discover(project);
+        if (found.getStatus() != DiscoveryStatus.COMPLETE || currentProject(found).isEmpty()) return true;
+        try {
+            if (index.restoreProject(project).isPresent()) return true;
+        } catch (IOException | SecurityException e) {
+            return true;
+        }
+        out.println("No saved index; indexing the current project.");
+        return refreshIndex(false);
+    }
+
+    private boolean refreshIndex(boolean retryEmbeddings) {
         ProjectDiscoveryResult found = discovery.discover(project);
         if (found.getStatus() == DiscoveryStatus.FAILED || currentProject(found).isEmpty()) {
             err.println("Cannot index: start Explain-It from a readable supported project root.");
-            return;
+            return true;
         }
         history.clear();
         out.println("Conversation context cleared for index refresh.");
-        CommandLine command = new CommandLine(new IndexCommand(index));
+        CommandLine command = new CommandLine(new IndexCommand(index, semanticIndexer));
         command.setOut(out);
         command.setErr(err);
-        command.execute(project.toString());
+        int exit = retryEmbeddings
+            ? command.execute("--retry-embeddings", project.toString())
+            : command.execute(project.toString());
+        if (exit == 130) {
+            out.println("Interrupted. Goodbye.");
+            return false;
+        }
+        return true;
     }
 
     private boolean answer(String question) {
@@ -244,6 +295,7 @@ final class InteractiveRepl {
         out.println("/help   Show commands");
         out.println("/status Show project, index, and model status");
         out.println("/index  Refresh the current project's index");
+        out.println("/retry-embeddings  Refresh the index and retry semantic indexing");
         out.println("/clear  Clear conversation context");
         out.println("/exit or /quit  Exit");
         out.println("Enter a question, or end a line with a standalone \\ to continue it.");

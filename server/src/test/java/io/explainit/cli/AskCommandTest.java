@@ -3,13 +3,17 @@ package io.explainit.cli;
 import com.sun.net.httpserver.HttpServer;
 import io.explainit.indexing.CodeIndexService;
 import io.explainit.indexing.CodeIndexStatus;
+import io.explainit.indexing.EmbeddingStore;
 import io.explainit.inference.InferenceException;
+import io.explainit.inference.LocalEmbedding;
 import io.explainit.inference.LocalInference;
 import io.explainit.inference.OllamaClient;
 import io.explainit.qa.GroundedAnswerService;
+import io.explainit.qa.HybridEvidenceRetriever;
 import io.explainit.qa.IndexEvidenceRetriever;
 import io.explainit.qa.QuestionAnswerer;
 import java.io.PrintWriter;
+import java.io.StringReader;
 import java.io.StringWriter;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -23,6 +27,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import picocli.CommandLine;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import io.explainit.discovery.ProjectDiscoveryService;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -36,7 +42,7 @@ class AskCommandTest {
         Path root = project();
         assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
         LocalInference inference = mock(LocalInference.class);
-        when(inference.complete(eq("small"), anyList())).thenReturn(
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(
             "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
                 + "\"text\":\"class Login {\",\"citations\":[\"src/Login.java:1-3\"]},"
                 + "{\"kind\":\"inference\",\"text\":\"The Login class defines login.\","
@@ -51,6 +57,27 @@ class AskCommandTest {
     }
 
     @Test
+    void askUsesLexicalEvidenceWhenSemanticModelIsUnavailable() throws Exception {
+        Path root = project();
+        assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
+        LocalEmbedding embedding = mock(LocalEmbedding.class);
+        when(embedding.identity()).thenThrow(new InferenceException(
+            InferenceException.Reason.UNAVAILABLE, "Ollama unavailable"));
+        LocalInference inference = mock(LocalInference.class);
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(
+            "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
+                + "\"text\":\"class Login {\",\"citations\":[\"src/Login.java:1-3\"]}]}");
+        QuestionAnswerer answerer = new GroundedAnswerService(new HybridEvidenceRetriever(
+            new IndexEvidenceRetriever(new CodeIndexService()), new EmbeddingStore(), () -> embedding),
+            inference, () -> "small");
+        StringWriter out = new StringWriter();
+        assertEquals(0, cli(answerer, out, new StringWriter())
+            .execute("ask", "--project", root.toString(), "login"));
+        assertTrue(out.toString().contains("src/Login.java:1-3"));
+        assertTrue(out.toString().contains("Semantic retrieval unavailable; using lexical search"));
+    }
+
+    @Test
     void missingIndexAndInferenceFailureHaveActionableErrors() throws Exception {
         Path root = project();
         LocalInference inference = mock(LocalInference.class);
@@ -60,18 +87,28 @@ class AskCommandTest {
         assertTrue(missing.toString().contains("index <project-directory>"));
         verifyNoInteractions(inference);
         new CodeIndexService().index(root);
-        when(inference.complete(eq("small"), anyList()))
+        when(inference.completeJson(eq("small"), anyList()))
             .thenThrow(new InferenceException(InferenceException.Reason.UNAVAILABLE, "not running"));
         StringWriter failure = new StringWriter();
         assertEquals(1, cli(service(inference), new StringWriter(), failure)
             .execute("ask", "--project", root.toString(), "login"));
         assertTrue(failure.toString().contains("doctor"));
         assertTrue(failure.toString().contains("not running"));
+        when(inference.completeJson(eq("small"), anyList())).thenThrow(
+            new InferenceException(InferenceException.Reason.CONTEXT_LIMIT, "Ask a shorter question."));
+        StringWriter overflow = new StringWriter();
+        assertEquals(1, cli(service(inference), new StringWriter(), overflow)
+            .execute("ask", "--project", root.toString(), "login"));
+        assertTrue(overflow.toString().contains("shorter question"));
     }
 
     @Test
     void completeWorkflowUsesOnlyLoopbackModelAndBoundedCitedSource() throws Exception {
         Path root = project();
+        Files.writeString(root.resolve("src/Login.java"),
+            "class Login {\n  void login() { new AuthService().authenticate(); }\n}\n");
+        Files.writeString(root.resolve("src/AuthService.java"),
+            "class AuthService {\n  void authenticate() {}\n}\n");
         assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         AtomicReference<String> prompt = new AtomicReference<>();
@@ -84,8 +121,10 @@ class AskCommandTest {
         server.createContext("/api/chat", exchange -> {
             prompt.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             String answer = "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
-                + "\"text\":\"class Login {\",\"citations\":[\"src/Login.java:1-3\"]}]}";
-            byte[] body = new ObjectMapper().writeValueAsBytes(Map.of("done", true,
+                + "\"text\":\"class Login {\",\"citations\":[\"src/Login.java:1-3\"]},"
+                + "{\"kind\":\"confirmed\",\"text\":\"class AuthService {\","
+                + "\"citations\":[\"src/AuthService.java:1-3\"]}]}";
+            byte[] body = new ObjectMapper().writeValueAsBytes(Map.of("done", true, "model", "small:latest",
                 "message", Map.of("role", "assistant", "content", answer)));
             exchange.sendResponseHeaders(200, body.length);
             try (var stream = exchange.getResponseBody()) { stream.write(body); }
@@ -98,10 +137,34 @@ class AskCommandTest {
             StringWriter out = new StringWriter();
             StringWriter err = new StringWriter();
             assertEquals(0, cli(service(inference), out, err)
-                .execute("ask", "--project", root.toString(), "login"), err.toString());
+                .execute("ask", "--project", root.toString(), "How do Login and AuthService handle login?"), err.toString());
             assertTrue(prompt.get().contains("src/Login.java:1-3"));
-            assertTrue(prompt.get().contains("void login()"));
+            assertTrue(prompt.get().contains("src/AuthService.java:1-3"));
+            JsonNode request = new ObjectMapper().readTree(prompt.get());
+            assertEquals("small", request.path("model").stringValue());
+            assertEquals("json", request.path("format").stringValue());
+            assertEquals(0, request.path("options").path("temperature").intValue());
+            assertTrue(prompt.get().getBytes(StandardCharsets.UTF_8).length < 10000);
             assertTrue(out.toString().contains("Confirmed source: class Login { [src/Login.java:1-3]"));
+            assertTrue(out.toString().contains("Confirmed source: class AuthService { [src/AuthService.java:1-3]"));
+
+            StringWriter replOutput = new StringWriter();
+            InteractiveRepl repl = new InteractiveRepl(
+                new StringReader("How do Login and AuthService handle login?\n/exit\n"),
+                new PrintWriter(replOutput), new PrintWriter(new StringWriter()), root,
+                new CodeIndexService(), new ProjectDiscoveryService(), service(inference),
+                new DoctorCommand(inference, () -> true, () -> "small"), false);
+            assertEquals(0, repl.run());
+            assertTrue(replOutput.toString().contains("Configured model: small"));
+            assertTrue(replOutput.toString().contains("src/AuthService.java:1-3"));
+            assertEquals("small", new ObjectMapper().readTree(prompt.get()).path("model").stringValue());
+
+            Files.writeString(root.resolve("src/AuthService.java"), "class AuthService { void changed() {} }\n");
+            StringWriter staleOutput = new StringWriter();
+            assertEquals(1, cli(service(inference), staleOutput, new StringWriter())
+                .execute("ask", "--project", root.toString(), "How do Login and AuthService handle login?"));
+            assertFalse(prompt.get().contains("src/AuthService.java:1-3"));
+            assertTrue(staleOutput.toString().contains("could not be validated"));
         } finally {
             server.stop(0);
         }

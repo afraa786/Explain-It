@@ -7,6 +7,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +19,8 @@ import tools.jackson.databind.ObjectMapper;
 
 public final class OllamaClient implements LocalInference {
     private static final URI DEFAULT_ENDPOINT = URI.create("http://127.0.0.1:11434");
+    private static final int CONTEXT_TOKENS = 8192;
+    private static final int RESPONSE_TOKENS = 768;
     private final URI endpoint;
     private final HttpClient client;
     private final Duration statusTimeout;
@@ -32,7 +35,7 @@ public final class OllamaClient implements LocalInference {
         this(endpoint, connectTimeout, requestTimeout, requestTimeout);
     }
 
-    private OllamaClient(URI endpoint, Duration connectTimeout, Duration statusTimeout, Duration completionTimeout) {
+    OllamaClient(URI endpoint, Duration connectTimeout, Duration statusTimeout, Duration completionTimeout) {
         if (endpoint == null || !"http".equals(endpoint.getScheme())
             || !"127.0.0.1".equals(endpoint.getHost()) || endpoint.getUserInfo() != null
             || endpoint.getQuery() != null || endpoint.getFragment() != null
@@ -60,6 +63,9 @@ public final class OllamaClient implements LocalInference {
             if (!name.isString() || name.stringValue().isBlank()) throw malformed();
             JsonNode size = model.path("size");
             JsonNode format = model.path("details").path("format");
+            JsonNode digest = model.path("digest");
+            String digestValue = digest.isMissingNode() || digest.isNull() ? null
+                : digest.isString() ? digest.stringValue() : "";
             boolean local = size.isIntegralNumber() && size.canConvertToLong() && size.longValue() > 0
                 && format.isString() && "gguf".equalsIgnoreCase(format.stringValue())
                 && emptyRemoteField(model.path("remote_host"))
@@ -74,19 +80,35 @@ public final class OllamaClient implements LocalInference {
             } catch (IllegalArgumentException e) {
                 local = false;
             }
-            result.add(new Model(name.stringValue(), local));
+            result.add(new Model(name.stringValue(), local, digestValue));
         }
         return List.copyOf(result);
     }
 
     @Override
     public String complete(String model, List<Message> messages) throws InferenceException, InterruptedException {
+        return complete(model, messages, false);
+    }
+
+    @Override
+    public String completeJson(String model, List<Message> messages) throws InferenceException, InterruptedException {
+        return complete(model, messages, true);
+    }
+
+    private String complete(String model, List<Message> messages, boolean json)
+        throws InferenceException, InterruptedException {
         LocalInference.validateModelName(model);
         Objects.requireNonNull(messages, "messages");
         if (messages.isEmpty() || messages.stream().anyMatch(Objects::isNull)) {
             throw new IllegalArgumentException("At least one valid message is required.");
         }
         List<Message> requestMessages = List.copyOf(messages);
+        long promptBytes = requestMessages.stream()
+            .mapToLong(message -> message.content().getBytes(StandardCharsets.UTF_8).length + 128L).sum();
+        if (promptBytes > MAX_PROMPT_UTF8_BYTES) {
+            throw new InferenceException(InferenceException.Reason.CONTEXT_LIMIT,
+                "The local prompt exceeds its context budget. Ask a shorter question or clear conversation history.");
+        }
         List<Model> matches = listModels().stream()
             .filter(value -> canonicalName(value.name()).equals(canonicalName(model)))
             .toList();
@@ -101,14 +123,29 @@ public final class OllamaClient implements LocalInference {
         List<Map<String, String>> payloadMessages = requestMessages.stream()
             .map(message -> Map.of("role", message.role().name().toLowerCase(Locale.ROOT),
                 "content", message.content())).toList();
-        String body = mapper.writeValueAsString(Map.of("model", model, "messages", payloadMessages, "stream", false));
+        Map<String, Object> payload = new java.util.HashMap<>();
+        payload.put("model", model);
+        payload.put("messages", payloadMessages);
+        payload.put("stream", false);
+        payload.put("options", json
+            ? Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS, "temperature", 0)
+            : Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS));
+        if (json) payload.put("format", "json");
+        String body = mapper.writeValueAsString(payload);
         HttpRequest request = HttpRequest.newBuilder(endpoint.resolve("/api/chat"))
             .timeout(completionTimeout).header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         JsonNode response = parse(send(request));
+        if (response.path("done_reason").isString()
+            && "length".equals(response.path("done_reason").stringValue())) {
+            throw new InferenceException(InferenceException.Reason.CONTEXT_LIMIT,
+                "The local model exceeded the response budget. Ask a shorter or more specific question.");
+        }
         JsonNode message = response.path("message");
         JsonNode content = message.path("content");
         if (!response.path("done").isBoolean() || !response.path("done").booleanValue()
+            || !response.path("model").isString()
+            || !matchesModel(model, response.path("model").stringValue())
             || !message.path("role").isString() || !"assistant".equals(message.path("role").stringValue())
             || !content.isString()) throw malformed();
         return content.stringValue();
@@ -123,30 +160,39 @@ public final class OllamaClient implements LocalInference {
         return normalized.contains(":") ? normalized : normalized + ":latest";
     }
 
-    private String send(HttpRequest request) throws InferenceException, InterruptedException {
+    String send(HttpRequest request) throws InferenceException, InterruptedException {
         try {
             HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
             if (response.statusCode() != 200) {
+                String error = response.body().toLowerCase(Locale.ROOT);
+                if (response.statusCode() == 413 || ((response.statusCode() == 400
+                    || response.statusCode() == 422) && (error.contains("context length")
+                    || error.contains("context window") || error.contains("too many tokens")
+                    || error.contains("prompt too long") || error.contains("maximum context")))) {
+                    throw new InferenceException(InferenceException.Reason.CONTEXT_LIMIT,
+                        "The local model context limit was exceeded. Ask a shorter question or clear history.");
+                }
                 throw new InferenceException(InferenceException.Reason.HTTP_ERROR,
                     "Ollama returned HTTP " + response.statusCode() + ".");
             }
             return response.body();
         } catch (HttpTimeoutException e) {
-            throw new InferenceException(InferenceException.Reason.TIMEOUT, "Ollama request timed out.", e);
+            throw new InferenceException(InferenceException.Reason.TIMEOUT,
+                "Ollama request timed out. Check the local runtime, retry, or select a smaller local model.", e);
         } catch (IOException e) {
             throw new InferenceException(InferenceException.Reason.UNAVAILABLE,
                 "Cannot connect to the local Ollama runtime.", e);
         }
     }
 
-    private JsonNode parse(String body) throws InferenceException {
+    JsonNode parse(String body) throws InferenceException {
         try {
             JsonNode result = mapper.readTree(body);
             if (result == null || !result.isObject()) throw malformed();
             return result;
         } catch (tools.jackson.core.JacksonException e) {
             throw new InferenceException(InferenceException.Reason.MALFORMED_RESPONSE,
-                "Ollama returned a malformed response.", e);
+                "Ollama returned a malformed response. Check the local runtime and retry.", e);
         }
     }
 
@@ -156,7 +202,7 @@ public final class OllamaClient implements LocalInference {
 
     private static InferenceException malformed() {
         return new InferenceException(InferenceException.Reason.MALFORMED_RESPONSE,
-            "Ollama returned a malformed response.");
+            "Ollama returned a malformed response or a different model. Check the local runtime and retry.");
     }
 
     private static Duration positive(Duration duration) {

@@ -5,7 +5,7 @@ import io.explainit.inference.InferenceException;
 import io.explainit.inference.LocalInferenceConfiguration;
 import io.explainit.inference.OllamaClient;
 import io.explainit.qa.GroundedAnswerService;
-import io.explainit.qa.IndexEvidenceRetriever;
+import io.explainit.qa.HybridEvidenceRetriever;
 import io.explainit.qa.IndexUnavailableException;
 import io.explainit.qa.QuestionAnswerer;
 import java.io.IOException;
@@ -34,7 +34,7 @@ public final class AskCommand implements Callable<Integer> {
 
     public AskCommand() {
         this(() -> new GroundedAnswerService(
-            new IndexEvidenceRetriever(new CodeIndexService()),
+            HybridEvidenceRetriever.create(new CodeIndexService()),
             new OllamaClient(),
             () -> LocalInferenceConfiguration.fromEnvironment().model()));
     }

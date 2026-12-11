@@ -6,6 +6,8 @@ import java.util.List;
 
 public interface EvidenceRetriever {
     record Snippet(String path, int startLine, int endLine, String content) {
+        public static final String TRUNCATION_MARKER = " ...[truncated]";
+
         public String citation() {
             return path + ":" + startLine + "-" + endLine;
         }
@@ -18,5 +20,5 @@ public interface EvidenceRetriever {
         }
     }
 
-    Result retrieve(Path projectDirectory, String question) throws IOException;
+    Result retrieve(Path projectDirectory, String question) throws IOException, InterruptedException;
 }

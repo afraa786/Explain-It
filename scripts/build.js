@@ -3,9 +3,14 @@
 const { spawnSync } = require('node:child_process');
 const fs = require('node:fs');
 const path = require('node:path');
+const { assertVersionMatches } = require('./version');
 
 const root = path.resolve(__dirname, '..');
 const server = path.join(root, 'server');
+assertVersionMatches(
+  fs.readFileSync(path.join(server, 'pom.xml'), 'utf8'),
+  JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+);
 const args = ['clean', 'package', 'dependency:copy-dependencies', '-DskipTests',
   '-DincludeScope=runtime', '-DexcludeArtifactIds=spring-boot-devtools,lombok',
   '-DoutputDirectory=target/npm-lib'];

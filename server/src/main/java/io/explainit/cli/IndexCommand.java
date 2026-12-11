@@ -5,11 +5,17 @@ import io.explainit.indexing.CodeIndexResult;
 import io.explainit.indexing.CodeIndexService;
 import io.explainit.indexing.CodeIndexStatus;
 import io.explainit.indexing.IndexedProject;
+import io.explainit.indexing.EmbeddingGenerationService;
+import io.explainit.indexing.SemanticIndexer;
+import io.explainit.inference.InferenceException;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.Callable;
+import java.util.function.Supplier;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Option;
 import picocli.CommandLine.Parameters;
 import picocli.CommandLine.Spec;
 
@@ -22,13 +28,23 @@ public final class IndexCommand implements Callable<Integer> {
     @Spec
     private picocli.CommandLine.Model.CommandSpec spec;
     private final CodeIndexService service;
+    private final Supplier<SemanticIndexer> semanticIndexer;
+
+    @Option(names = "--retry-embeddings",
+        description = "Refresh the code index and require semantic indexing to succeed.")
+    private boolean retryEmbeddings;
 
     public IndexCommand() {
         this(new CodeIndexService());
     }
 
     IndexCommand(CodeIndexService service) {
+        this(service, EmbeddingGenerationService::create);
+    }
+
+    IndexCommand(CodeIndexService service, Supplier<SemanticIndexer> semanticIndexer) {
         this.service = service;
+        this.semanticIndexer = semanticIndexer;
     }
 
     @Override
@@ -69,8 +85,54 @@ public final class IndexCommand implements Callable<Integer> {
         if (result.getStatus() == CodeIndexStatus.PARTIAL) {
             out.println("Partial results were not saved over the last complete index.");
         }
-        return result.getStatus() == CodeIndexStatus.FAILED
-            || result.getProjects().stream().anyMatch(project -> project.getStatus() == CodeIndexStatus.FAILED)
-            ? 1 : 0;
+        boolean failed = result.getStatus() == CodeIndexStatus.FAILED
+            || result.getProjects().stream().anyMatch(project -> project.getStatus() == CodeIndexStatus.FAILED);
+        if (result.getStatus() != CodeIndexStatus.COMPLETE) {
+            out.println("Semantic indexing skipped: the code index is incomplete; previous embeddings were preserved.");
+            return failed || retryEmbeddings ? 1 : 0;
+        }
+        int semanticFailures = 0;
+        int chunks = 0;
+        int reused = 0;
+        int generated = 0;
+        for (IndexedProject project : result.getProjects()) {
+            if (project.getFiles().isEmpty()) continue;
+            SemanticIndexer.Progress[] latest = {new SemanticIndexer.Progress(0, 0, 0)};
+            out.printf("Semantic indexing: %s [%s]%n", project.getName(), project.getRelativePath());
+            out.flush();
+            try {
+                Path relative = Path.of(project.getRelativePath());
+                if (relative.isAbsolute() || !root.resolve(relative).normalize().startsWith(root)) {
+                    throw new IOException("Project path is outside the scan root.");
+                }
+                SemanticIndexer.Progress summary = semanticIndexer.get().index(
+                    root.resolve(relative).normalize(), project.getId(), update -> {
+                        latest[0] = update;
+                        out.printf("  chunks=%d reused=%d generated=%d%n",
+                            update.chunks(), update.reused(), update.generated());
+                        out.flush();
+                    });
+                latest[0] = summary;
+            } catch (IOException | InferenceException | IllegalArgumentException | SecurityException e) {
+                if (Thread.currentThread().isInterrupted()) {
+                    err.println("Semantic indexing interrupted; previous embeddings were preserved.");
+                    return 130;
+                }
+                semanticFailures++;
+                err.printf("Semantic indexing skipped for %s: %s%n", project.getName(), e.getMessage());
+                err.println("The lexical index remains available. Retry with index --retry-embeddings <directory>.");
+                err.flush();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                err.println("Semantic indexing interrupted; previous embeddings were preserved.");
+                return 130;
+            }
+            chunks += latest[0].chunks();
+            reused += latest[0].reused();
+            generated += latest[0].generated();
+        }
+        out.printf("Semantic summary: chunks=%d reused=%d generated=%d failures=%d%n",
+            chunks, reused, generated, semanticFailures);
+        return failed || (retryEmbeddings && semanticFailures > 0) ? 1 : 0;
     }
 }

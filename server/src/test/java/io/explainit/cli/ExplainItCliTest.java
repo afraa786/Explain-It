@@ -5,16 +5,20 @@ import io.explainit.scan.ProjectScanResult;
 import io.explainit.scan.ProjectScanStatus;
 import io.explainit.scan.ProjectScanSummary;
 import io.explainit.service.ProjectScanService;
+import io.explainit.indexing.CodeIndexService;
+import io.explainit.indexing.SemanticIndexer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import picocli.CommandLine;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Properties;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
@@ -125,6 +129,21 @@ class ExplainItCliTest {
         assertTrue(output.toString().contains("doctor"));
         assertTrue(output.toString().contains("ask"));
         assertEquals("", errors.toString());
+    }
+
+    @Test
+    void cliVersionUsesFilteredProjectMetadata() throws Exception {
+        Properties properties = new Properties();
+        try (InputStream input = ExplainItCli.class.getResourceAsStream("version.properties")) {
+            assertNotNull(input);
+            properties.load(input);
+        }
+        String version = properties.getProperty("version");
+        assertNotNull(version);
+        assertFalse(version.contains("@"));
+        StringWriter output = new StringWriter();
+        assertEquals(0, commandLine(output, new StringWriter()).execute("--version"));
+        assertEquals("explainit " + version, output.toString().trim());
     }
 
     @Test
@@ -281,6 +300,9 @@ class ExplainItCliTest {
             new ProjectScanService(),
             new ScanCacheService(tempDir.resolve(".explainit"))
         );
+        commandLine.getCommandSpec().removeSubcommand("index");
+        commandLine.addSubcommand("index", new IndexCommand(new CodeIndexService(),
+            () -> (root, project, progress) -> new SemanticIndexer.Progress(0, 0, 0)));
         commandLine.setOut(new PrintWriter(output));
         commandLine.setErr(new PrintWriter(errors));
         return commandLine;

@@ -1,11 +1,14 @@
 {
-  "name": "explainit",
+  "name": "@afraa786/explainit",
   "version": "0.1.0",
   "description": "Local developer intelligence CLI powered by Java and Ollama",
   "license": "UNLICENSED",
   "repository": {
     "type": "git",
     "url": "https://github.com/afraa786/Explain-It.git"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "engines": {
     "node": ">=18"
@@ -20,6 +23,7 @@
   "scripts": {
     "build": "node scripts/build.js",
     "test": "node --test test/launcher.test.js",
+    "sync-version": "node scripts/version.js",
     "prepack": "npm run build"
   }
 }

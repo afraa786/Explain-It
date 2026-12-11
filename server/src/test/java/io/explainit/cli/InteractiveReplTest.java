@@ -3,8 +3,16 @@ package io.explainit.cli;
 import io.explainit.discovery.ProjectDiscoveryService;
 import io.explainit.indexing.CodeIndexService;
 import io.explainit.indexing.CodeIndexStatus;
+import io.explainit.indexing.EmbeddingStore;
+import io.explainit.indexing.EmbeddingGenerationService;
+import io.explainit.indexing.SemanticIndexer;
+import io.explainit.indexing.SourceChunker;
 import io.explainit.inference.InferenceException;
+import io.explainit.inference.LocalEmbedding;
 import io.explainit.inference.LocalInference;
+import io.explainit.qa.GroundedAnswerService;
+import io.explainit.qa.HybridEvidenceRetriever;
+import io.explainit.qa.IndexEvidenceRetriever;
 import io.explainit.qa.QuestionAnswerer;
 import java.io.PrintWriter;
 import java.io.StringReader;
@@ -72,6 +80,68 @@ class InteractiveReplTest {
         assertTrue(err.toString().contains("doctor"));
         assertTrue(out.toString().contains("Goodbye"));
         assertTrue(Files.isRegularFile(root.resolve(".explainit/code-index.sqlite")));
+    }
+
+    @Test
+    void reportsSemanticFallbackAndContinuesAnsweringInTheRepl() throws Exception {
+        Path root = project();
+        CodeIndexService index = new CodeIndexService();
+        index.index(root);
+        LocalEmbedding embedding = mock(LocalEmbedding.class);
+        when(embedding.identity()).thenThrow(new InferenceException(
+            InferenceException.Reason.UNAVAILABLE, "local Ollama unavailable"));
+        HybridEvidenceRetriever retriever = new HybridEvidenceRetriever(
+            new IndexEvidenceRetriever(index), new EmbeddingStore(), () -> embedding);
+        LocalInference inference = readyModel();
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(
+            "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
+                + "\"text\":\"class Login {}\",\"citations\":[\"src/Login.java:1-1\"]}]}");
+        QuestionAnswerer answerer = new GroundedAnswerService(retriever, inference, () -> "small");
+        StringWriter out = new StringWriter();
+        InteractiveRepl repl = new InteractiveRepl(new StringReader("Login\n/status\n/exit\n"),
+            new PrintWriter(out, true), new PrintWriter(new StringWriter(), true), root, index,
+            new ProjectDiscoveryService(), answerer, new DoctorCommand(inference, () -> true, () -> "small"),
+            false, () -> (directory, projectId, progress) -> new SemanticIndexer.Progress(0, 0, 0),
+            () -> retriever.status(root));
+        assertEquals(0, repl.run());
+        assertTrue(out.toString().contains("src/Login.java:1-1"));
+        assertTrue(out.toString().contains("Semantic retrieval unavailable; using lexical search"));
+        assertTrue(out.toString().contains("Embedding model: unavailable (local Ollama unavailable)"));
+        assertTrue(out.toString().contains("Semantic retrieval: unavailable; using lexical fallback"));
+        assertTrue(out.toString().contains("Goodbye"));
+    }
+
+    @Test
+    void reportsActualSemanticReadinessBeforeFirstQuestion() throws Exception {
+        Path root = project();
+        CodeIndexService index = new CodeIndexService();
+        var indexed = index.index(root);
+        String id = indexed.getProjects().stream().filter(value -> !value.getFiles().isEmpty())
+            .findFirst().orElseThrow().getId();
+        LocalEmbedding embedding = mock(LocalEmbedding.class);
+        when(embedding.identity()).thenReturn(new LocalEmbedding.Identity("local-embed", "a".repeat(64), 2));
+        when(embedding.embed(eq(LocalEmbedding.Purpose.DOCUMENT), anyList())).thenAnswer(invocation -> {
+            List<String> texts = invocation.getArgument(1);
+            return new LocalEmbedding.Result("local-embed", "a".repeat(64), 2,
+                texts.stream().map(text -> List.of(1f, 2f)).toList());
+        });
+        EmbeddingStore store = new EmbeddingStore();
+        new EmbeddingGenerationService(store, new SourceChunker(), embedding).index(root, id, ignored -> { });
+        HybridEvidenceRetriever retriever = new HybridEvidenceRetriever(new IndexEvidenceRetriever(index),
+            store, () -> embedding);
+        StringWriter out = new StringWriter();
+        LocalInference inference = readyModel();
+        InteractiveRepl repl = new InteractiveRepl(new StringReader("/exit\n"),
+            new PrintWriter(out, true), new PrintWriter(new StringWriter(), true), root, index,
+            new ProjectDiscoveryService(), mock(QuestionAnswerer.class),
+            new DoctorCommand(inference, () -> true, () -> "small"), false,
+            () -> (directory, projectId, progress) -> new SemanticIndexer.Progress(0, 0, 0),
+            () -> retriever.status(root));
+        assertEquals(0, repl.run());
+        assertTrue(out.toString().contains("Semantic index: available (local-embed)"), out.toString());
+        assertTrue(out.toString().contains("Embedding model: available (local-embed)"), out.toString());
+        assertTrue(out.toString().contains("Semantic retrieval: available (query not tested)"), out.toString());
+        verify(embedding, never()).embed(eq(LocalEmbedding.Purpose.QUERY), anyString());
     }
 
     @Test
@@ -174,6 +244,22 @@ class InteractiveReplTest {
     }
 
     @Test
+    void reportsContextOverflowWithoutEndingTheRepl() throws Exception {
+        Path root = project();
+        CodeIndexService index = new CodeIndexService();
+        index.index(root);
+        QuestionAnswerer answerer = mock(QuestionAnswerer.class);
+        when(answerer.answer(any(), anyString(), anyList())).thenThrow(
+            new InferenceException(InferenceException.Reason.CONTEXT_LIMIT,
+                "Ask a shorter question or clear conversation history."));
+        StringWriter out = new StringWriter();
+        StringWriter err = new StringWriter();
+        assertEquals(0, repl(root, "question\n/quit\n", index, readyModel(), answerer, out, err).run());
+        assertTrue(err.toString().contains("shorter question"));
+        assertTrue(out.toString().contains("Goodbye"));
+    }
+
+    @Test
     void retainsInsufficientEvidenceQuestionForFollowUp() throws Exception {
         Path root = project();
         CodeIndexService index = new CodeIndexService();
@@ -216,6 +302,7 @@ class InteractiveReplTest {
     private InteractiveRepl repl(Path root, java.io.Reader input, CodeIndexService index, LocalInference inference,
                                  QuestionAnswerer answerer, PrintWriter out, PrintWriter err) {
         return new InteractiveRepl(input, out, err, root, index, new ProjectDiscoveryService(),
-            answerer, new DoctorCommand(inference, () -> true, () -> "small"), false);
+            answerer, new DoctorCommand(inference, () -> true, () -> "small"), false,
+            () -> (directory, projectId, progress) -> new SemanticIndexer.Progress(0, 0, 0));
     }
 }

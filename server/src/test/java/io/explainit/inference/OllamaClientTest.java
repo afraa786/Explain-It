@@ -34,7 +34,8 @@ class OllamaClientTest {
         AtomicReference<String> request = new AtomicReference<>();
         server.createContext("/api/chat", exchange -> {
             request.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            respond(exchange, 200, "{\"message\":{\"role\":\"assistant\",\"content\":\"Local answer\"},\"done\":true}");
+            respond(exchange, 200, "{\"model\":\"small:latest\",\"message\":{\"role\":\"assistant\","
+                + "\"content\":\"Local answer\"},\"done\":true}");
         });
         OllamaClient client = client(Duration.ofSeconds(2));
         assertTrue(client.listModels().get(0).local());
@@ -43,6 +44,8 @@ class OllamaClientTest {
         assertTrue(request.get().contains("\"model\":\"small\""));
         assertTrue(request.get().contains("\"stream\":false"));
         assertTrue(request.get().contains("\"content\":\"Hello\""));
+        assertTrue(request.get().contains("\"num_ctx\":8192"));
+        assertTrue(request.get().contains("\"num_predict\":768"));
     }
 
     @Test
@@ -116,6 +119,33 @@ class OllamaClientTest {
         });
         assertEquals(InferenceException.Reason.TIMEOUT,
             assertThrows(InferenceException.class, client::listModels).reason());
+    }
+
+    @Test
+    void rejectsWrongResponseModelAndReportsContextLimits() throws Exception {
+        startServer();
+        server.createContext("/api/tags", exchange -> respond(exchange, 200, localModel));
+        server.createContext("/api/chat", exchange -> respond(exchange, 200,
+            "{\"model\":\"other:latest\",\"message\":{\"role\":\"assistant\",\"content\":\"answer\"},\"done\":true}"));
+        OllamaClient client = client(Duration.ofSeconds(2));
+        List<LocalInference.Message> prompt = List.of(new LocalInference.Message(LocalInference.Role.USER, "Hello"));
+        assertEquals(InferenceException.Reason.MALFORMED_RESPONSE,
+            assertThrows(InferenceException.class, () -> client.complete("small", prompt)).reason());
+        server.removeContext("/api/chat");
+        server.createContext("/api/chat", exchange -> respond(exchange, 400,
+            "{\"error\":\"prompt exceeds the context window\"}"));
+        InferenceException overflow = assertThrows(InferenceException.class, () -> client.complete("small", prompt));
+        assertEquals(InferenceException.Reason.CONTEXT_LIMIT, overflow.reason());
+        assertTrue(overflow.getMessage().contains("shorter"));
+        server.removeContext("/api/chat");
+        server.createContext("/api/chat", exchange -> respond(exchange, 200,
+            "{\"model\":\"small:latest\",\"done\":true,\"done_reason\":\"length\","
+                + "\"message\":{\"role\":\"assistant\",\"content\":\"partial\"}}"));
+        assertEquals(InferenceException.Reason.CONTEXT_LIMIT,
+            assertThrows(InferenceException.class, () -> client.complete("small", prompt)).reason());
+        assertEquals(InferenceException.Reason.CONTEXT_LIMIT,
+            assertThrows(InferenceException.class, () -> client.complete("small", List.of(
+                new LocalInference.Message(LocalInference.Role.USER, "x".repeat(6000))))).reason());
     }
 
     @Test

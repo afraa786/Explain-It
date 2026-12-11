@@ -5,12 +5,12 @@
 ## Install the terminal CLI
 
 The CLI requires Node.js 18 or newer and Java 17 or newer. After this package
-is published, install it with `npm install -g explainit`. For an unpublished
+is published, install it with `npm install -g @afraa786/explainit`. For an unpublished
 local build, use `npm pack` from the repository root, then install the resulting
-archive with `npm install -g .\explainit-0.1.0.tgz` (use `./` on macOS/Linux).
+archive with `npm install -g .\afraa786-explainit-0.1.0.tgz` (use `./` on macOS/Linux).
 The archive includes the Java CLI and runtime dependencies; installed users do
 not need Maven or a source checkout. npm creates the Windows `.cmd` and
-PowerShell launchers. Uninstall with `npm uninstall -g explainit`.
+PowerShell launchers. Uninstall with `npm uninstall -g @afraa786/explainit`.
 
 From a supported project root, run `explainit` for the interactive assistant or
 use `explainit --help`, `explainit version`, `explainit doctor`,
@@ -28,13 +28,21 @@ cache nor index is stored in the npm installation directory.
 If Java is missing or too old, install Java 17+ and set `JAVA_HOME` or add
 `java` to `PATH`. If `explainit` is not found, add npm's global executable
 directory (`npm prefix -g`, or its `bin` subdirectory on macOS/Linux) to PATH.
-If the index is missing, run `/index` in the REPL. If Ollama or the model is
-unavailable, run `explainit doctor` and follow its local setup instructions.
+When `JAVA_HOME` is set, it takes precedence over PATH: correct it to the JDK
+directory, or unset it using `Remove-Item Env:\JAVA_HOME` in PowerShell or
+`set "JAVA_HOME="` in CMD.
+If the index is missing, the REPL creates it on startup; use `/index` to
+refresh it. If Ollama or the model is unavailable, run `explainit doctor` and
+follow its local setup instructions.
 
 For development, run `npm test` and `npm run build` at the repository root.
 The build invokes the Maven wrapper, stages the CLI in `dist/java`, and requires
 Java and Maven-wrapper dependencies. `npm pack` builds before creating the
 archive; installing the archive does not run Maven.
+The Maven project version in `server/pom.xml` is authoritative. After changing
+it, run `npm run sync-version` to update the required npm manifest version;
+the package build rejects mismatches. The CLI and Maven artifact metadata use
+the same Maven version.
 
 ## Terminal technology profile
 
@@ -101,6 +109,49 @@ The client uses only `http://127.0.0.1:11434`, does not follow redirects or
 use a proxy, and does not provide streaming yet. Interrupting the calling Java
 thread cancels an in-flight request.
 
+## Local embedding infrastructure
+
+The Java embedding client is separate from the chat model. Its default is
+`nomic-embed-text` with 768 dimensions; set `EXPLAINIT_EMBEDDING_MODEL` to
+choose another local model. Other dimensions can be supplied through the Java
+`EmbeddingConfiguration` API. Models are never downloaded automatically.
+If desired, install the recommended model yourself with
+`ollama pull nomic-embed-text`. Document and query inputs use
+`search_document: ` and `search_query: ` respectively.
+
+The client sends bounded batches only to loopback Ollama with truncation
+disabled and validates model identity and vector contents. Embeddings can be
+stored in the project's code-index database. Version 1 databases migrate
+transactionally on the next successful index or embedding write; older
+Explain-It versions cannot read the resulting version 2 database. Failed or
+incomplete embedding publications preserve the previous generation. Indexing
+generates bounded, line-referenced source chunks and reuses matching vectors.
+Q&A combines lexical results with local semantic matches using reciprocal rank
+fusion; similarity is not proof of an implementation claim. A model
+digest is required for safe persistent reuse; if Ollama does not provide one,
+reuse fails explicitly rather than assuming an unchanged model.
+
+`explainit index <directory>` refreshes the lexical index first and reports
+semantic chunks, reused and generated embeddings, and failures. Missing Ollama
+or a missing embedding model skips semantic indexing without discarding the
+lexical index. Retry with `explainit index --retry-embeddings <directory>`;
+this refreshes the code index and returns a non-zero status if semantic
+indexing fails. In the REPL, `/index` refreshes both and `/retry-embeddings`
+performs the explicit retry. Opening a supported project with no saved index
+starts indexing; reopening a project with an index does not regenerate vectors.
+If semantic retrieval is unavailable, questions fall back to lexical search and
+report the fallback. Startup and `/status` check the published semantic index
+and configured local embedding model, including before the first question.
+
+An optional smoke test uses only an already installed configured embedding model:
+
+```powershell
+cd server
+$env:EXPLAINIT_EMBEDDING_MODEL = "nomic-embed-text"
+.\mvnw.cmd "-Dtest=RealEmbeddingIndexSmokeIT" "-Dexplainit.realEmbeddings=true" test
+.\mvnw.cmd "-Dtest=RealSemanticRetrievalSmokeIT" "-Dexplainit.realEmbeddings=true" test
+```
+
 ## Interactive assistant
 
 From a supported project **root** (not an arbitrary source subdirectory), run
@@ -115,7 +166,7 @@ java -cp "$explainitServer\target\classes;$explainitServer\target\dependency\*" 
 ```
 
 The assistant reports the project, saved index, and local model readiness.
-Use `/index` to create or refresh the index, then enter questions such as
+Use `/index` to refresh the index, then enter questions such as
 `How does authentication work?` and follow-ups such as `Where is it called?`.
 The existing index command also discovers nested projects. Run `/status` to
 check readiness, `/help` for commands, `/clear` to clear conversation context,
@@ -138,9 +189,19 @@ java -cp "target\classes;target\dependency\*" io.explainit.cli.ExplainItCli ask 
 
 `--project` defaults to the current directory. The command restores a complete
 local index and rechecks project boundaries. It searches indexed symbols,
-imports, relationships, and source text lexically; it does not use embeddings.
+imports, relationships, and source text lexically, and combines those results
+with local embedding similarity when a complete matching generation is available.
 Only hash-matching source files are used. Up to six bounded snippets are sent to
-the local model, and citations must exactly match their paths and line ranges.
+the local model. Citations must match a supplied path and stay within its
+retrieved line range.
+Semantic retrieval falls back to lexical search for projects above 128 indexed
+files, 16 MiB of indexed source, or 10,000 embedding chunks. Each semantic
+snippet contains at most nine lines and may truncate long lines.
+The combined prompt is limited to 6,000 UTF-8 bytes; older conversation turns
+and lower-ranked snippets may be omitted with a warning. Ollama is asked for an
+8,192-token context and at most 768 response tokens, which can increase memory
+use. Tokenization and model-specific context limits vary, so these bounds do not
+guarantee that every model or Ollama configuration will avoid truncation.
 Confirmed source excerpts are checked verbatim; model interpretations are
 labelled as inference and should be checked against the cited source. Invalid
 responses or citations are rejected rather than displayed.
@@ -152,6 +213,16 @@ prove that a model's interpretation is semantically correct. Source snippets go
 only to the configured local Ollama runtime; its cloud-disabled setting cannot
 be verified by Explain-It, so disable cloud features on that server as described
 above. This command does not maintain a conversation history.
+
+An opt-in real-model smoke test creates a synthetic two-file project and uses
+the already installed `llama3.1:8b` model. It is excluded from normal tests and
+does not download a model:
+
+```powershell
+cd server
+$env:EXPLAINIT_MODEL = "llama3.1:8b"
+.\mvnw.cmd "-Dtest=RealModelSmokeIT" "-Dexplainit.realOllama=true" test
+```
 
 ## System Design
 

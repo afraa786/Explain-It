@@ -2,7 +2,7 @@ package io.explainit.inference;
 
 public final class InferenceException extends Exception {
     public enum Reason {
-        UNAVAILABLE, TIMEOUT, HTTP_ERROR, MALFORMED_RESPONSE, MODEL_NOT_FOUND, MODEL_NOT_LOCAL
+        UNAVAILABLE, TIMEOUT, HTTP_ERROR, MALFORMED_RESPONSE, MODEL_NOT_FOUND, MODEL_NOT_LOCAL, CONTEXT_LIMIT
     }
 
     private final Reason reason;

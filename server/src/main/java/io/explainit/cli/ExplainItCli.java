@@ -8,16 +8,35 @@ import io.explainit.service.ProjectScanService;
 import java.io.PrintWriter;
 import java.io.Reader;
 import java.io.InputStreamReader;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Path;
+import java.util.Properties;
 import java.util.concurrent.Callable;
 
 @Command(
     name = "explainit",
     mixinStandardHelpOptions = true,
-    version = "explainit 0.1.0",
+    versionProvider = ExplainItCli.VersionProvider.class,
     description = "Explain-It developer intelligence terminal application."
 )
 public final class ExplainItCli implements Callable<Integer> {
+
+    public static final class VersionProvider implements CommandLine.IVersionProvider {
+        @Override
+        public String[] getVersion() throws IOException {
+            Properties properties = new Properties();
+            try (InputStream input = ExplainItCli.class.getResourceAsStream("version.properties")) {
+                if (input == null) throw new IOException("Explain-It version metadata is missing.");
+                properties.load(input);
+            }
+            String version = properties.getProperty("version");
+            if (version == null || version.isBlank() || version.contains("@")) {
+                throw new IOException("Explain-It version metadata is invalid.");
+            }
+            return new String[] { "explainit " + version };
+        }
+    }
 
     @Spec
     private CommandLine.Model.CommandSpec spec;

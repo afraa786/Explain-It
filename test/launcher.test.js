@@ -3,8 +3,11 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 const { run } = require('../bin/explainit');
+const { projectVersion, assertVersionMatches } = require('../scripts/version');
+const manifest = require('../package.json');
 
 function harness(results, env = {}) {
   const calls = [];
@@ -73,4 +76,19 @@ test('executable reports an invalid JAVA_HOME in a separate process', () => {
   });
   assert.equal(result.status, 1);
   assert.match(result.stderr, /Java 17 or newer/);
+  assert.match(result.stderr, /JAVA_HOME takes precedence over PATH/);
+  if (process.platform === 'win32') {
+    assert.match(result.stderr, /Remove-Item Env:\\JAVA_HOME/);
+    assert.match(result.stderr, /set "JAVA_HOME="/);
+  }
+});
+
+test('scoped package keeps the executable and Maven controls its version', () => {
+  const pom = fs.readFileSync(path.join(__dirname, '..', 'server', 'pom.xml'), 'utf8');
+  assert.equal(manifest.name, '@afraa786/explainit');
+  assert.equal(manifest.bin.explainit, 'bin/explainit.js');
+  assert.equal(projectVersion(pom), manifest.version);
+  assert.doesNotThrow(() => assertVersionMatches(pom, manifest));
+  assert.throws(() => assertVersionMatches(pom, { version: '99.0.0' }), /npm run sync-version/);
+  assert.throws(() => projectVersion('<project/>'), /Cannot find the project version/);
 });
