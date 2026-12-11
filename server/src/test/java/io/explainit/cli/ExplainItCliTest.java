@@ -1,0 +1,223 @@
+package io.explainit.cli;
+
+import io.explainit.discovery.DiscoveryStatus;
+import io.explainit.scan.ProjectScanResult;
+import io.explainit.scan.ProjectScanStatus;
+import io.explainit.scan.ProjectScanSummary;
+import io.explainit.service.ProjectScanService;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import picocli.CommandLine;
+
+import java.io.PrintWriter;
+import java.io.StringWriter;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+class ExplainItCliTest {
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void scanCommandAnalyzesAValidDirectory() throws Exception {
+        Path root = tempDir.resolve("project");
+        Files.createDirectories(root.resolve("src"));
+        Files.writeString(root.resolve("pom.xml"), "<project/>");
+        Files.writeString(root.resolve("src/Main.java"), "class Main {}");
+        StringWriter output = new StringWriter();
+        StringWriter errors = new StringWriter();
+
+        int exitCode = commandLine(output, errors).execute("scan", root.toString());
+
+        assertEquals(0, exitCode);
+        assertTrue(output.toString().contains("Scanning:"));
+        assertTrue(output.toString().contains("Scan status: COMPLETE"));
+        assertTrue(output.toString().contains("Projects: discovered=1"));
+        assertTrue(output.toString().contains("project"));
+        assertEquals("", errors.toString());
+    }
+
+    @Test
+    void scanCommandRejectsMissingAndNonDirectoryPaths() throws Exception {
+        StringWriter missingOutput = new StringWriter();
+        StringWriter missingErrors = new StringWriter();
+        int missingExit = commandLine(missingOutput, missingErrors).execute(
+            "scan",
+            tempDir.resolve("missing").toString()
+        );
+
+        assertEquals(2, missingExit);
+        assertTrue(missingErrors.toString().contains("Directory does not exist"));
+
+        Path file = tempDir.resolve("file.txt");
+        Files.writeString(file, "not a directory");
+        StringWriter fileOutput = new StringWriter();
+        StringWriter fileErrors = new StringWriter();
+        int fileExit = commandLine(fileOutput, fileErrors).execute(
+            "scan",
+            file.toString()
+        );
+
+        assertEquals(2, fileExit);
+        assertTrue(fileErrors.toString().contains("Path is not a directory"));
+    }
+
+    @Test
+    void cliShowsHelpWhenNoSubcommandIsProvided() {
+        StringWriter output = new StringWriter();
+        StringWriter errors = new StringWriter();
+
+        int exitCode = commandLine(output, errors).execute();
+
+        assertEquals(0, exitCode);
+        assertTrue(output.toString().contains("Usage: explainit"));
+        assertTrue(output.toString().contains("scan"));
+        assertTrue(output.toString().contains("projects"));
+        assertEquals("", errors.toString());
+    }
+
+    @Test
+    void separateCliInstancesPersistAndListLatestProjects() throws Exception {
+        Path root = tempDir.resolve("cached-project");
+        Files.createDirectories(root.resolve("src"));
+        Files.writeString(root.resolve("pom.xml"), "<project/>");
+        Files.writeString(root.resolve("src/Main.java"), "class Main {}");
+        ScanCacheService cache = new ScanCacheService(
+            tempDir.resolve(".explainit")
+        );
+
+        StringWriter scanOutput = new StringWriter();
+        StringWriter scanErrors = new StringWriter();
+        int scanExit = ExplainItCli.commandLine(
+            new ProjectScanService(),
+            cache
+        ).execute("scan", root.toString());
+
+        assertEquals(0, scanExit);
+        assertTrue(Files.exists(cache.getCacheFile()));
+
+        StringWriter projectsOutput = new StringWriter();
+        StringWriter projectsErrors = new StringWriter();
+        CommandLine projectsCli = ExplainItCli.commandLine(
+            new ProjectScanService(),
+            cache
+        );
+        projectsCli.setOut(new PrintWriter(projectsOutput));
+        projectsCli.setErr(new PrintWriter(projectsErrors));
+        int projectsExit = projectsCli.execute("projects");
+
+        assertEquals(0, projectsExit, projectsErrors.toString());
+        assertTrue(projectsOutput.toString().contains("Latest scan: cached-project"));
+        assertTrue(projectsOutput.toString().contains("Projects: discovered=1"));
+        assertTrue(projectsOutput.toString().contains(
+            "- cached-project [.]" 
+        ));
+        assertEquals("", projectsErrors.toString());
+    }
+
+    @Test
+    void failedScanDoesNotDestroyPreviousSuccessfulCache() throws Exception {
+        Path root = tempDir.resolve("successful");
+        Files.createDirectories(root.resolve("src"));
+        Files.writeString(root.resolve("pom.xml"), "<project/>");
+        Files.writeString(root.resolve("src/Main.java"), "class Main {}");
+        ScanCacheService cache = new ScanCacheService(
+            tempDir.resolve(".explainit")
+        );
+        assertEquals(
+            0,
+            ExplainItCli.commandLine(new ProjectScanService(), cache)
+                .execute("scan", root.toString())
+        );
+
+        ProjectScanService failingScan = mock(ProjectScanService.class);
+        ProjectScanResult failed = new ProjectScanResult(
+            ProjectScanStatus.FAILED,
+            DiscoveryStatus.FAILED,
+            "failed",
+            null,
+            Instant.now(),
+            Instant.now(),
+            0,
+            new ProjectScanSummary(0, 0, 0, 0, 0, 0, 0),
+            List.of(),
+            List.of()
+        );
+        when(failingScan.scan(any(Path.class))).thenReturn(failed);
+        StringWriter failedOutput = new StringWriter();
+        StringWriter failedErrors = new StringWriter();
+        CommandLine failedCli = ExplainItCli.commandLine(failingScan, cache);
+        failedCli.setOut(new PrintWriter(failedOutput));
+        failedCli.setErr(new PrintWriter(failedErrors));
+
+        assertEquals(1, failedCli.execute("scan", root.toString()));
+
+        StringWriter projectsOutput = new StringWriter();
+        StringWriter projectsErrors = new StringWriter();
+        CommandLine projectsCli = ExplainItCli.commandLine(
+            new ProjectScanService(),
+            cache
+        );
+        projectsCli.setOut(new PrintWriter(projectsOutput));
+        projectsCli.setErr(new PrintWriter(projectsErrors));
+        assertEquals(
+            0,
+            projectsCli.execute("projects"),
+            projectsErrors.toString()
+        );
+        assertTrue(projectsOutput.toString().contains("Latest scan: successful"));
+    }
+
+    @Test
+    void missingAndMalformedCachesProduceUsefulMessages() throws Exception {
+        ScanCacheService missingCache = new ScanCacheService(
+            tempDir.resolve("missing-cache")
+        );
+        StringWriter missingOutput = new StringWriter();
+        StringWriter missingErrors = new StringWriter();
+        CommandLine missingCli = ExplainItCli.commandLine(
+            new ProjectScanService(),
+            missingCache
+        );
+        missingCli.setOut(new PrintWriter(missingOutput));
+        missingCli.setErr(new PrintWriter(missingErrors));
+
+        assertEquals(1, missingCli.execute("projects"));
+        assertTrue(missingErrors.toString().contains("No previous scan"));
+
+        ScanCacheService malformedCache = new ScanCacheService(
+            tempDir.resolve("malformed-cache")
+        );
+        Files.createDirectories(malformedCache.getCacheFile().getParent());
+        Files.writeString(malformedCache.getCacheFile(), "{not-json");
+        StringWriter malformedOutput = new StringWriter();
+        StringWriter malformedErrors = new StringWriter();
+        CommandLine malformedCli = ExplainItCli.commandLine(
+            new ProjectScanService(),
+            malformedCache
+        );
+        malformedCli.setOut(new PrintWriter(malformedOutput));
+        malformedCli.setErr(new PrintWriter(malformedErrors));
+
+        assertEquals(1, malformedCli.execute("projects"));
+        assertTrue(malformedErrors.toString().contains("malformed or unreadable"));
+    }
+
+    private CommandLine commandLine(StringWriter output, StringWriter errors) {
+        CommandLine commandLine = ExplainItCli.commandLine(
+            new ProjectScanService(),
+            new ScanCacheService(tempDir.resolve(".explainit"))
+        );
+        commandLine.setOut(new PrintWriter(output));
+        commandLine.setErr(new PrintWriter(errors));
+        return commandLine;
+    }
+}

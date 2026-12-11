@@ -124,7 +124,7 @@ public final class ProjectDiscoveryService {
         String rootName = safeRootName(root);
         String rootIdentity;
         try {
-            rootIdentity = digest(root.toString());
+            rootIdentity = digest(normalizedIdentity(root.toString()));
         } catch (NoSuchAlgorithmException e) {
             issues.add(
                 ProjectDiscoveryIssue.Code.PATH_IDENTITY_FAILED,
@@ -1201,7 +1201,16 @@ public final class ProjectDiscoveryService {
     }
 
     private String stableProjectId(String rootIdentity, String relativePath) throws NoSuchAlgorithmException {
-        return "project-" + digest(rootIdentity + "\0" + relativePath).substring(0, 24);
+        return "project-" + digest(
+            rootIdentity + "\0" + normalizedIdentity(relativePath)
+        ).substring(0, 24);
+    }
+
+    private String normalizedIdentity(String value) {
+        String osName = System.getProperty("os.name", "");
+        return osName.toLowerCase(Locale.ROOT).startsWith("windows")
+            ? value.toLowerCase(Locale.ROOT)
+            : value;
     }
 
     private String digest(String value) throws NoSuchAlgorithmException {

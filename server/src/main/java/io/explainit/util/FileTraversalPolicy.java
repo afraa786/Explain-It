@@ -186,6 +186,9 @@ public final class FileTraversalPolicy {
             Set<String> paths = new HashSet<>();
             Collections.addAll(paths,
                 ".mvn/wrapper",
+                "generated",
+                "generated-sources",
+                "gen",
                 ".vscode/workspacestorage",
                 ".vscode/globalstorage",
                 ".vscode/extensions",

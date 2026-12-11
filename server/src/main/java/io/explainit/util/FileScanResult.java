@@ -90,6 +90,11 @@ public final class FileScanResult {
         return files.size();
     }
 
+    public synchronized long getFileSize(Path filePath) {
+        Path normalized = filePath.toAbsolutePath().normalize();
+        return files.getOrDefault(normalized, 0L);
+    }
+
     public synchronized long getDirectoriesVisited() {
         return directories.size();
     }
@@ -152,6 +157,11 @@ public final class FileScanResult {
 
     public synchronized boolean fileExists(String filename) {
         return findFile(filename).isPresent();
+    }
+
+    public synchronized boolean isSensitiveFile(Path filePath) {
+        Path normalized = filePath.toAbsolutePath().normalize();
+        return sensitiveFiles.contains(normalized);
     }
 
     public synchronized boolean directoryExists(String relativeDirectory) {
