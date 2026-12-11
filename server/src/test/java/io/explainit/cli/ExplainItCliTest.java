@@ -128,6 +128,28 @@ class ExplainItCliTest {
     }
 
     @Test
+    void cliCanUseLauncherSelectedLocalScanCache() throws Exception {
+        Path root = tempDir.resolve("project");
+        Files.createDirectories(root);
+        Files.writeString(root.resolve("pom.xml"), "<project/>");
+        Path cache = root.resolve(".explainit");
+        String old = System.getProperty("explainit.cache.directory");
+        try {
+            System.setProperty("explainit.cache.directory", cache.toString());
+            assertEquals(0, ExplainItCli.run(new String[] { "scan", root.toString() },
+                new PrintWriter(new StringWriter()), new PrintWriter(new StringWriter())));
+            assertTrue(Files.isRegularFile(cache.resolve("latest-scan.json")));
+            StringWriter output = new StringWriter();
+            assertEquals(0, ExplainItCli.run(new String[] { "projects" },
+                new PrintWriter(output), new PrintWriter(new StringWriter())));
+            assertTrue(output.toString().contains("project"));
+        } finally {
+            if (old == null) System.clearProperty("explainit.cache.directory");
+            else System.setProperty("explainit.cache.directory", old);
+        }
+    }
+
+    @Test
     void separateCliInstancesPersistAndListLatestProjects() throws Exception {
         Path root = tempDir.resolve("cached-project");
         Files.createDirectories(root.resolve("src"));

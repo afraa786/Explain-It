@@ -11,10 +11,12 @@ const args = ['clean', 'package', 'dependency:copy-dependencies', '-DskipTests',
   '-DoutputDirectory=target/npm-lib'];
 const wrapper = path.join(server, process.platform === 'win32' ? 'mvnw.cmd' : 'mvnw');
 const command = process.platform === 'win32'
-  ? (process.env.ComSpec || 'cmd.exe') : wrapper;
+  ? (process.env.ComSpec || 'cmd.exe') : 'sh';
 const commandArgs = process.platform === 'win32'
-  ? ['/d', '/s', '/c', `call "${wrapper}" ${args.join(' ')}`] : args;
-const result = spawnSync(command, commandArgs, { cwd: server, stdio: 'inherit' });
+  ? ['/d', '/s', '/c', `call mvnw.cmd ${args.join(' ')}`] : [wrapper, ...args];
+const result = spawnSync(command, commandArgs, {
+  cwd: server, stdio: 'inherit', windowsVerbatimArguments: process.platform === 'win32'
+});
 if (result.error || result.status !== 0) {
   console.error(`Java distribution build failed${result.error ? `: ${result.error.message}` : '.'}`);
   process.exit(result.status || 1);

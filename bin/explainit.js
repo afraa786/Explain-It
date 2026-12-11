@@ -37,7 +37,9 @@ function run(args, options = {}) {
   }
   const forwarded = args.length === 1 && args[0] === 'version' ? ['--version'] : args;
   const classpath = `${jar}${path.delimiter}${path.join(lib, '*')}`;
-  const result = spawn(java, ['-cp', classpath, 'io.explainit.cli.ExplainItCli', ...forwarded], {
+  const cacheDirectory = path.join(process.cwd(), '.explainit');
+  const result = spawn(java, [`-Dexplainit.cache.directory=${cacheDirectory}`,
+    '-cp', classpath, 'io.explainit.cli.ExplainItCli', ...forwarded], {
     stdio: 'inherit',
     windowsHide: false
   });

@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 const path = require('node:path');
 const { run } = require('../bin/explainit');
 
@@ -24,7 +25,8 @@ test('forwards arguments without changing the user working directory', () => {
     ['scan', 'a path'], ['projects'], ['profile'], ['--help']]) {
     const h = harness([valid(), { status: 0 }]);
     assert.equal(h.invoke(args), 0);
-    assert.deepEqual(h.calls[1].args.slice(3), args);
+    assert.deepEqual(h.calls[1].args.slice(4), args);
+    assert.equal(h.calls[1].args[0], `-Dexplainit.cache.directory=${path.join(process.cwd(), '.explainit')}`);
     assert.equal(h.calls[1].options.cwd, undefined);
     assert.equal(h.calls[1].options.stdio, 'inherit');
   }
@@ -34,7 +36,7 @@ test('uses JAVA_HOME when provided and supports the version command', () => {
   const h = harness([valid(), { status: 0 }], { JAVA_HOME: path.join('jdk', 'with spaces') });
   assert.equal(h.invoke(['version']), 0);
   assert.equal(h.calls[0].command, path.join('jdk', 'with spaces', 'bin', process.platform === 'win32' ? 'java.exe' : 'java'));
-  assert.deepEqual(h.calls[1].args.slice(3), ['--version']);
+  assert.deepEqual(h.calls[1].args.slice(4), ['--version']);
 });
 
 test('rejects missing, old, unrecognizable or timed-out Java', () => {
@@ -63,4 +65,12 @@ test('reports missing bundled files and propagates Java failure', () => {
   const failure = harness([valid(), { error: new Error('launch failed'), status: null }]);
   assert.equal(failure.invoke([]), 1);
   assert.match(failure.errors[0], /launch failed/);
+});
+
+test('executable reports an invalid JAVA_HOME in a separate process', () => {
+  const result = spawnSync(process.execPath, [path.join(__dirname, '..', 'bin', 'explainit.js'), '--help'], {
+    env: { ...process.env, JAVA_HOME: path.join(__dirname, 'missing-jdk') }, encoding: 'utf8'
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Java 17 or newer/);
 });

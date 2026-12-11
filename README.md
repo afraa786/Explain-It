@@ -2,10 +2,43 @@
 <img width="1024" height="412" alt="Gemini_Generated_Image_dfrm2ydfrm2ydfrm" src="https://github.com/user-attachments/assets/68d522c5-535e-46db-8f36-b0a40a6805ea" />
 # ExplainIt Architecture - Visual Overview
 
+## Install the terminal CLI
+
+The CLI requires Node.js 18 or newer and Java 17 or newer. After this package
+is published, install it with `npm install -g explainit`. For an unpublished
+local build, use `npm pack` from the repository root, then install the resulting
+archive with `npm install -g .\explainit-0.1.0.tgz` (use `./` on macOS/Linux).
+The archive includes the Java CLI and runtime dependencies; installed users do
+not need Maven or a source checkout. npm creates the Windows `.cmd` and
+PowerShell launchers. Uninstall with `npm uninstall -g explainit`.
+
+From a supported project root, run `explainit` for the interactive assistant or
+use `explainit --help`, `explainit version`, `explainit doctor`,
+`explainit index .`, and `explainit ask "How does authentication work?"`.
+No API key is required. Install and start Ollama and choose a local model as
+described below. The package does not include model weights.
+
+The npm launcher preserves the current directory. Indexes are kept in each
+project's `.explainit` directory; `scan`, `projects`, and `profile` use the
+current directory's `.explainit` for their shared scan cache, so run those
+commands from the same directory. The earlier direct-Java CLI continues to use
+the user-home scan cache; it is not automatically moved or deleted. Neither
+cache nor index is stored in the npm installation directory.
+
+If Java is missing or too old, install Java 17+ and set `JAVA_HOME` or add
+`java` to `PATH`. If `explainit` is not found, add npm's global executable
+directory (`npm prefix -g`, or its `bin` subdirectory on macOS/Linux) to PATH.
+If the index is missing, run `/index` in the REPL. If Ollama or the model is
+unavailable, run `explainit doctor` and follow its local setup instructions.
+
+For development, run `npm test` and `npm run build` at the repository root.
+The build invokes the Maven wrapper, stages the CLI in `dist/java`, and requires
+Java and Maven-wrapper dependencies. `npm pack` builds before creating the
+archive; installing the archive does not run Maven.
+
 ## Terminal technology profile
 
-From `server`, build and copy runtime dependencies, then run the CLI directly
-(no global launcher is installed):
+For direct Java development without the npm launcher, from `server`:
 
 ```powershell
 .\mvnw.cmd clean test dependency:copy-dependencies "-DincludeScope=runtime" "-DoutputDirectory=target/dependency"
@@ -13,7 +46,7 @@ java -cp "target/classes;target/dependency/*" io.explainit.cli.ExplainItCli scan
 java -cp "target/classes;target/dependency/*" io.explainit.cli.ExplainItCli profile
 ```
 
-The latest usable scan stores metadata under
+The direct-Java CLI stores the latest usable scan under
 `%USERPROFILE%\.explainit\latest-scan.json`; `profile` reads that cache without
 rescanning. Legacy caches require a new scan for verified profile evidence.
 If every analyzable project fails, the previous cache is preserved; a scan
@@ -51,7 +84,7 @@ Explain-It does not select or download one automatically. In PowerShell:
 $model = "YOUR_LOCAL_MODEL"
 ollama pull $model
 $env:EXPLAINIT_MODEL = $model
-java -cp "target\classes;target\dependency\*" io.explainit.cli.ExplainItCli doctor
+explainit doctor
 ```
 
 Alternatively, pass `doctor --model YOUR_LOCAL_MODEL`. A missing model is
@@ -70,8 +103,9 @@ thread cancels an in-flight request.
 
 ## Interactive assistant
 
-After building and copying dependencies as shown above, start the assistant
-from a supported project **root** (not an arbitrary source subdirectory):
+From a supported project **root** (not an arbitrary source subdirectory), run
+`explainit` if installed. Alternatively, after building and copying
+dependencies as shown above, start it directly:
 
 ```powershell
 # Run from the Explain-It server directory.

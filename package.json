@@ -19,7 +19,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.js",
-    "test": "node --test test/*.test.js",
+    "test": "node --test test/launcher.test.js",
     "prepack": "npm run build"
   }
 }

@@ -8,6 +8,7 @@ import io.explainit.service.ProjectScanService;
 import java.io.PrintWriter;
 import java.io.Reader;
 import java.io.InputStreamReader;
+import java.nio.file.Path;
 import java.util.concurrent.Callable;
 
 @Command(
@@ -52,11 +53,16 @@ public final class ExplainItCli implements Callable<Integer> {
     static int run(String[] args, PrintWriter out, PrintWriter err) {
         CommandLine commandLine = commandLine(
             new ProjectScanService(),
-            new ScanCacheService()
+            scanCache()
         );
         commandLine.setOut(out);
         commandLine.setErr(err);
         return commandLine.execute(args);
+    }
+
+    private static ScanCacheService scanCache() {
+        String directory = System.getProperty("explainit.cache.directory");
+        return directory == null ? new ScanCacheService() : new ScanCacheService(Path.of(directory));
     }
 
     static CommandLine commandLine(
