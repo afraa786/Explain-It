@@ -105,7 +105,7 @@ public class BuildInfoAnalyzer implements IProjectAnalyzer {
                 context.readFileAsString(pomPath.get())
             )) {
                 String name = dependency.groupId + ":" + dependency.artifactId;
-                if (DependencySafety.safeDeclaration(dependency.version)) addDependency(dependencies, name);
+                if (DependencySafety.safeVersion(dependency.version)) addDependency(dependencies, name);
             }
         }
         

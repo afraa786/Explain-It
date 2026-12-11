@@ -71,7 +71,7 @@ class TechnologyProfileTest {
         assertTrue(text.contains("dependency manifest: Analyzer matched a dependency or package marker"), text);
         assertTrue(text.contains("configuration: Database URL/config found in application.properties"), text);
         assertTrue(text.contains("filename/extension inference: Infrastructure configuration filename detected."), text);
-        assertTrue(text.contains("filename/extension inference: Security settings in application.properties"), text);
+        assertTrue(text.contains("configuration: Security settings in application.properties"), text);
         assertTrue(text.contains("alpha [alpha]"), text);
         assertTrue(text.contains("beta [beta]"), text);
         assertTrue(text.contains("not proof of usage or proficiency"), text);
@@ -170,6 +170,8 @@ class TechnologyProfileTest {
         Files.writeString(root.resolve("pom.xml"), """
             <project><dependencies>
             <dependency><groupId>org.example</groupId><artifactId>safe-library</artifactId></dependency>
+            <dependency><groupId>org.example</groupId><artifactId>property-version</artifactId><version>${library.version}</version></dependency>
+            <dependency><groupId>org.example</groupId><artifactId>environment-version</artifactId><version>${env.PRIVATE_TOKEN}</version></dependency>
             <dependency><groupId>password</groupId><artifactId>privatevalue</artifactId></dependency>
             </dependencies></project>
             """);
@@ -185,6 +187,8 @@ class TechnologyProfileTest {
         var metadata = new ProjectAnalysisOrchestrator().analyzeProject(root);
         String dependencies = metadata.getBuildInfo().getDependencies().toString();
         assertTrue(dependencies.contains("org.example:safe-library"), dependencies);
+        assertTrue(dependencies.contains("org.example:property-version"), dependencies);
+        assertFalse(dependencies.contains("org.example:environment-version"), dependencies);
         assertTrue(dependencies.contains("org.example:good-lib"), dependencies);
         assertTrue(dependencies.contains("requests"), dependencies);
         assertTrue(dependencies.contains("react"), dependencies);
@@ -279,6 +283,7 @@ class TechnologyProfileTest {
             valid.replace("\"succeededCount\":1", "\"succeededCount\":0"),
             valid.replace("\"projectPath\":\"good\"", "\"projectPath\":\"other\""),
             valid.replace("\"schemaVersion\":2", "\"schemaVersion\":99"),
+            valid.replaceAll("\"technologyEvidence\":\\[[^\\]]*\\]", "\"technologyEvidence\":null"),
             valid.replace("\"name\":\"Java\"", "\"name\":\"password-secret\"")
         );
         for (String value : invalid) {
@@ -317,8 +322,8 @@ class TechnologyProfileTest {
                 case CONTAINER: containers++; break;
             }
         }
-        return new ProjectScanResult(status, status == ProjectScanStatus.COMPLETE
-            ? DiscoveryStatus.COMPLETE : DiscoveryStatus.PARTIAL, "test", null,
+        return new ProjectScanResult(status, status == ProjectScanStatus.FAILED
+            ? DiscoveryStatus.FAILED : DiscoveryStatus.COMPLETE, "test", null,
             Instant.now(), Instant.now(), 0, new ProjectScanSummary(projects.size(), projects.size() - containers,
             succeeded, partial, failed, skipped, containers), projects, List.of());
     }

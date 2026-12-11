@@ -40,7 +40,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Creates a bounded, incremental in-memory code index for discovered projects.
+ * Creates a bounded, incremental code index for discovered projects.
  */
 public final class CodeIndexService {
 
@@ -48,6 +48,7 @@ public final class CodeIndexService {
     private final FileTraversalPolicy traversalPolicy;
     private final Clock clock;
     private final RootCanonicalizer rootCanonicalizer;
+    private final CodeIndexStore store = new CodeIndexStore();
     private final Map<String, IndexedProject> previousIndexes = new HashMap<>();
     private final Map<String, IndexedProject> partialIndexes = new HashMap<>();
 
@@ -188,7 +189,7 @@ public final class CodeIndexService {
             }
             eligibleProjects++;
 
-            ProjectIndexOutcome outcome = indexProject(project, canonicalRoot);
+            ProjectIndexOutcome outcome = indexProject(project, canonicalRoot, !discoveryPartial);
             IndexedProject snapshot = outcome.project;
             if (discoveryPartial
                 && snapshot.getStatus() == CodeIndexStatus.COMPLETE) {
@@ -200,7 +201,7 @@ public final class CodeIndexService {
             changedFiles.addAll(outcome.changedFiles);
             unchangedFiles.addAll(outcome.unchangedFiles);
             boolean traversalComplete =
-                outcome.project.getStatus() == CodeIndexStatus.COMPLETE;
+                !discoveryPartial && outcome.project.getStatus() == CodeIndexStatus.COMPLETE;
             if (traversalComplete) {
                 deletedFiles.addAll(outcome.deletedFiles);
             }
@@ -252,9 +253,19 @@ public final class CodeIndexService {
         );
     }
 
+    public Optional<IndexedProject> restoreProject(Path projectDirectory) throws IOException {
+        Path root = canonicalRoot(projectDirectory);
+        CodeIndexStore.Loaded loaded = store.loadProject(root);
+        if (loaded.project() != null) {
+            previousIndexes.put(loaded.project().getId(), loaded.project());
+        }
+        return Optional.ofNullable(loaded.project());
+    }
+
     private ProjectIndexOutcome indexProject(
         DiscoveredProject project,
-        Path canonicalRoot
+        Path canonicalRoot,
+        boolean allowCommit
     ) {
         List<CodeIndexIssue> issues = new ArrayList<>();
         final Path projectRoot;
@@ -267,6 +278,30 @@ public final class CodeIndexService {
                 project.getRelativePath(),
                 "The project root could not be accessed.",
                 true,
+                project.getId()
+            ));
+            return outcome(failedProject(project, issues), issues, List.of(), List.of(),
+                List.of(), List.of());
+        }
+
+        final CodeIndexStore.Loaded loaded;
+        try {
+            loaded = store.load(projectRoot, project.getId());
+            if (loaded.project() != null) {
+                if (!project.getRelativePath().equals(loaded.project().getRelativePath())) {
+                    throw new IOException("Stored project identity does not match discovery.");
+                }
+                previousIndexes.put(project.getId(), loaded.project());
+            } else if (previousIndexes.containsKey(project.getId())) {
+                throw new IOException("The previously loaded project index is missing.");
+            }
+        } catch (IOException | SecurityException e) {
+            issues.add(new CodeIndexIssue(
+                CodeIndexIssue.Code.INDEX_STORAGE_FAILED,
+                CodeIndexIssue.Severity.ERROR,
+                project.getRelativePath(),
+                "The local code index could not be restored safely: " + e.getMessage(),
+                false,
                 project.getId()
             ));
             return outcome(failedProject(project, issues), issues, List.of(), List.of(),
@@ -574,6 +609,22 @@ public final class CodeIndexService {
             relationships,
             issues
         );
+        if (!partial && allowCommit) {
+            try {
+                store.save(projectRoot, indexedProject, loaded.generation());
+            } catch (IOException | SecurityException e) {
+                issues.add(new CodeIndexIssue(
+                    CodeIndexIssue.Code.INDEX_STORAGE_FAILED,
+                    CodeIndexIssue.Severity.ERROR,
+                    project.getRelativePath(),
+                    "The local code index could not be saved safely: " + e.getMessage(),
+                    false,
+                    project.getId()
+                ));
+                return outcome(failedProject(project, issues), issues, List.of(), List.of(),
+                    List.of(), List.of());
+            }
+        }
         return outcome(
             indexedProject,
             issues,

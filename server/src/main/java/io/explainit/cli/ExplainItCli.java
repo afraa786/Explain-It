@@ -6,16 +6,36 @@ import picocli.CommandLine.Spec;
 import io.explainit.service.ProjectScanService;
 
 import java.io.PrintWriter;
+import java.io.Reader;
+import java.io.InputStreamReader;
+import java.util.concurrent.Callable;
 
 @Command(
     name = "explainit",
     mixinStandardHelpOptions = true,
+    version = "explainit 0.1.0",
     description = "Explain-It developer intelligence terminal application."
 )
-public final class ExplainItCli implements Runnable {
+public final class ExplainItCli implements Callable<Integer> {
 
     @Spec
     private CommandLine.Model.CommandSpec spec;
+    private final Reader input;
+    private final ReplFactory replFactory;
+
+    @FunctionalInterface
+    interface ReplFactory {
+        InteractiveRepl create(Reader input, PrintWriter out, PrintWriter err);
+    }
+
+    public ExplainItCli() {
+        this(new InputStreamReader(System.in), InteractiveRepl::create);
+    }
+
+    ExplainItCli(Reader input, ReplFactory replFactory) {
+        this.input = input;
+        this.replFactory = replFactory;
+    }
 
     public static void main(String[] args) {
         System.exit(run(args));
@@ -57,11 +77,23 @@ public final class ExplainItCli implements Runnable {
             "profile",
             new ProfileCommand(cacheService)
         );
+        commandLine.addSubcommand(
+            "index",
+            new IndexCommand()
+        );
+        commandLine.addSubcommand(
+            "doctor",
+            new DoctorCommand()
+        );
+        commandLine.addSubcommand(
+            "ask",
+            new AskCommand()
+        );
         return commandLine;
     }
 
     @Override
-    public void run() {
-        spec.commandLine().usage(spec.commandLine().getOut());
+    public Integer call() {
+        return replFactory.create(input, spec.commandLine().getOut(), spec.commandLine().getErr()).run();
     }
 }

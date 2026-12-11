@@ -1,0 +1,66 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { run } = require('../bin/explainit');
+
+function harness(results, env = {}) {
+  const calls = [];
+  const errors = [];
+  const spawn = (command, args, options) => {
+    calls.push({ command, args, options });
+    return results.shift();
+  };
+  return { calls, errors, invoke: (args) => run(args, {
+    spawn, env, exists: () => true, error: (message) => errors.push(message)
+  }) };
+}
+
+const valid = () => ({ status: 0, stderr: 'openjdk version "21.0.5" 2024-10-15', stdout: '' });
+
+test('forwards arguments without changing the user working directory', () => {
+  for (const args of [[], ['doctor'], ['index', 'a path'], ['ask', 'How does it work?'],
+    ['scan', 'a path'], ['projects'], ['profile'], ['--help']]) {
+    const h = harness([valid(), { status: 0 }]);
+    assert.equal(h.invoke(args), 0);
+    assert.deepEqual(h.calls[1].args.slice(3), args);
+    assert.equal(h.calls[1].options.cwd, undefined);
+    assert.equal(h.calls[1].options.stdio, 'inherit');
+  }
+});
+
+test('uses JAVA_HOME when provided and supports the version command', () => {
+  const h = harness([valid(), { status: 0 }], { JAVA_HOME: path.join('jdk', 'with spaces') });
+  assert.equal(h.invoke(['version']), 0);
+  assert.equal(h.calls[0].command, path.join('jdk', 'with spaces', 'bin', process.platform === 'win32' ? 'java.exe' : 'java'));
+  assert.deepEqual(h.calls[1].args.slice(3), ['--version']);
+});
+
+test('rejects missing, old, unrecognizable or timed-out Java', () => {
+  const checks = [
+    { error: Object.assign(new Error('not found'), { code: 'ENOENT' }), status: null },
+    { status: 0, stderr: 'java version "1.8.0_402"' },
+    { status: 0, stderr: 'unexpected output' },
+    { error: Object.assign(new Error('timed out'), { code: 'ETIMEDOUT' }), status: null }
+  ];
+  for (const result of checks) {
+    const h = harness([result]);
+    assert.equal(h.invoke([]), 1);
+    assert.equal(h.calls.length, 1);
+    assert.match(h.errors.join(' '), /Java 17 or newer/);
+  }
+});
+
+test('reports missing bundled files and propagates Java failure', () => {
+  const messages = [];
+  assert.equal(run([], {
+    spawn: () => valid(), env: {}, exists: () => false, error: (value) => messages.push(value)
+  }), 1);
+  assert.match(messages[0], /Reinstall/);
+  const h = harness([valid(), { status: 7 }]);
+  assert.equal(h.invoke(['doctor']), 7);
+  const failure = harness([valid(), { error: new Error('launch failed'), status: null }]);
+  assert.equal(failure.invoke([]), 1);
+  assert.match(failure.errors[0], /launch failed/);
+});

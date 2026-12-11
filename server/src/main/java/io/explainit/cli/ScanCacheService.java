@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.HashSet;
+import java.util.Locale;
 import tools.jackson.databind.ObjectMapper;
 
 final class ScanCacheService {
@@ -158,7 +159,7 @@ final class ScanCacheService {
         for (LatestScanMetadata.Project project : metadata.getProjects()) {
             if (project == null || project.getName().isBlank() || project.getRelativePath().isBlank()
                 || !validRelativePath(project.getRelativePath())
-                || !paths.add(project.getRelativePath().replace('\\', '/'))) {
+                || !paths.add(pathIdentity(project.getRelativePath()))) {
                 throw invalidCache();
             }
 
@@ -174,7 +175,7 @@ final class ScanCacheService {
                 List<TechnologyEvidence> evidence = project.getTechnologyEvidence();
                 boolean usable = project.getStatus() == ProjectScanProjectStatus.SUCCEEDED
                     || project.getStatus() == ProjectScanProjectStatus.PARTIAL;
-                if ((usable && evidence == null) || (!usable && evidence != null)) throw invalidCache();
+                if (evidence == null || (!usable && !evidence.isEmpty())) throw invalidCache();
                 if (evidence != null) {
                     for (TechnologyEvidence item : evidence) {
                         if (!validEvidence(item, project.getRelativePath())) throw invalidCache();
@@ -207,6 +208,12 @@ final class ScanCacheService {
             if (part.equals(".") || part.equals("..")) return false;
         }
         return true;
+    }
+
+    private String pathIdentity(String path) {
+        String identity = path.replace('\\', '/');
+        return System.getProperty("os.name").toLowerCase(Locale.ROOT).startsWith("windows")
+            ? identity.toLowerCase(Locale.ROOT) : identity;
     }
 
     private boolean validEvidence(TechnologyEvidence item, String path) {

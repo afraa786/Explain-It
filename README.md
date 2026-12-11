@@ -25,6 +25,100 @@ manifest text, configuration, or filenames. Dependency parsing is conservative:
 unsupported declaration forms are omitted and the exact manifest is not retained.
 Messaging and cloud categories are not independently detected.
 
+To index projects without starting the web server:
+
+```powershell
+java -cp "target/classes;target/dependency/*" io.explainit.cli.ExplainItCli index "C:\path\to\projects"
+```
+
+Each analyzed project stores its complete index in `.explainit\code-index.sqlite`.
+The index contains paths, imports, symbols, and relationships, not copies of
+source files. Add `.explainit/` to the project's Git ignore rules if needed.
+A later index command against the same scan root reuses unchanged files.
+Partial or failed updates leave the last complete snapshot intact; corrupt
+or incompatible stores produce an error rather than being replaced. The
+interactive assistant and `ask` restore the current project's complete index.
+
+## Local model setup
+
+Explain-It uses the local Ollama HTTP API; no API key or paid service is
+required. Install [Ollama](https://ollama.com/download), and start it on the
+default loopback address (`ollama serve` if it is not already running).
+Choose a locally supported GGUF instruct model that fits your RAM or GPU;
+Explain-It does not select or download one automatically. In PowerShell:
+
+```powershell
+$model = "YOUR_LOCAL_MODEL"
+ollama pull $model
+$env:EXPLAINIT_MODEL = $model
+java -cp "target\classes;target\dependency\*" io.explainit.cli.ExplainItCli doctor
+```
+
+Alternatively, pass `doctor --model YOUR_LOCAL_MODEL`. A missing model is
+reported with a download command. Ollama can also route cloud models through
+its local API: Explain-It rejects names and model metadata indicating remote
+models and accepts only local GGUF models. For an additional safeguard, disable
+Ollama cloud features with `OLLAMA_NO_CLOUD=1` in the **server's environment**
+or `disable_ollama_cloud` in Ollama's server configuration, then restart it.
+The API does not expose whether that setting is active, so `doctor` cannot
+verify it. The client trusts the local Ollama server and other local processes
+not to change the selected model between validation and inference.
+
+The client uses only `http://127.0.0.1:11434`, does not follow redirects or
+use a proxy, and does not provide streaming yet. Interrupting the calling Java
+thread cancels an in-flight request.
+
+## Interactive assistant
+
+After building and copying dependencies as shown above, start the assistant
+from a supported project **root** (not an arbitrary source subdirectory):
+
+```powershell
+# Run from the Explain-It server directory.
+$explainitServer = (Resolve-Path .).Path
+Set-Location "C:\path\to\project"
+java -cp "$explainitServer\target\classes;$explainitServer\target\dependency\*" io.explainit.cli.ExplainItCli
+```
+
+The assistant reports the project, saved index, and local model readiness.
+Use `/index` to create or refresh the index, then enter questions such as
+`How does authentication work?` and follow-ups such as `Where is it called?`.
+The existing index command also discovers nested projects. Run `/status` to
+check readiness, `/help` for commands, `/clear` to clear conversation context,
+and `/exit` or `/quit` to leave. EOF also exits. For a multiline question, end
+each continued line with a whitespace-separated `\`.
+
+Up to three recent turns are kept in memory only, and are cleared on `/clear`,
+index refresh, or exit. Follow-up retrieval uses prior questions as context;
+only freshly retrieved snippets are accepted as evidence. The grounding,
+local-model, and search limitations described below also apply to this mode.
+
+## Ask about a project
+
+After configuring a local model, run these from `server`:
+
+```powershell
+java -cp "target\classes;target\dependency\*" io.explainit.cli.ExplainItCli index "C:\path\to\project"
+java -cp "target\classes;target\dependency\*" io.explainit.cli.ExplainItCli ask --project "C:\path\to\project" "How does authentication work?"
+```
+
+`--project` defaults to the current directory. The command restores a complete
+local index and rechecks project boundaries. It searches indexed symbols,
+imports, relationships, and source text lexically; it does not use embeddings.
+Only hash-matching source files are used. Up to six bounded snippets are sent to
+the local model, and citations must exactly match their paths and line ranges.
+Confirmed source excerpts are checked verbatim; model interpretations are
+labelled as inference and should be checked against the cited source. Invalid
+responses or citations are rejected rather than displayed.
+
+Search is bounded and may miss relevant files; reindex after adding or changing
+files. The index does not include configuration files or a resolved call graph,
+so those questions can have insufficient evidence. Citation validation cannot
+prove that a model's interpretation is semantically correct. Source snippets go
+only to the configured local Ollama runtime; its cloud-disabled setting cannot
+be verified by Explain-It, so disable cloud features on that server as described
+above. This command does not maintain a conversation history.
+
 ## System Design
 
 ```

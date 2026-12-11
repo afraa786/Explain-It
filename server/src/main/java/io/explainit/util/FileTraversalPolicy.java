@@ -81,7 +81,7 @@ public final class FileTraversalPolicy {
             String name = current.getFileName() == null
                 ? ""
                 : current.getFileName().toString().toLowerCase(Locale.ROOT);
-            if (excludedDirectoryNames.contains(name)) {
+            if (".explainit".equals(name) || excludedDirectoryNames.contains(name)) {
                 return true;
             }
             current = current.getParent();

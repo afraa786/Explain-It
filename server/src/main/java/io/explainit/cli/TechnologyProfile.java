@@ -20,9 +20,11 @@ final class TechnologyProfile {
     }
 
     static List<TechnologyEvidence> evidenceFor(ProjectScanProjectResult project) {
-        if ((project.getStatus() != ProjectScanProjectStatus.SUCCEEDED
-            && project.getStatus() != ProjectScanProjectStatus.PARTIAL)
-            || project.getMetadata() == null) {
+        if (project.getStatus() != ProjectScanProjectStatus.SUCCEEDED
+            && project.getStatus() != ProjectScanProjectStatus.PARTIAL) {
+            return List.of();
+        }
+        if (project.getMetadata() == null) {
             return null;
         }
         ProjectMetadata metadata = project.getMetadata();
@@ -123,8 +125,10 @@ final class TechnologyProfile {
             } else if (lower.startsWith("config:")) {
                 source = "configuration";
                 explanation = "Analyzer matched configuration text; contents are not stored.";
-            } else if (lower.equals("file: application.properties")
-                || lower.equals("file: schema.prisma")) {
+            } else if (lower.equals("file: application.properties")) {
+                source = "configuration";
+                explanation = "Analyzer matched configuration text; contents are not stored.";
+            } else if (lower.equals("file: schema.prisma")) {
                 source = "filename/extension inference";
                 explanation = "Analyzer detected a configuration filename.";
             } else {

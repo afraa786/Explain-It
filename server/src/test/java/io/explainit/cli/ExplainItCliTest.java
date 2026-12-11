@@ -27,6 +27,47 @@ class ExplainItCliTest {
     Path tempDir;
 
     @Test
+    void indexCommandPersistsAcrossCliInstancesAndReportsStorageFailures() throws Exception {
+        Path root = tempDir.resolve("indexed");
+        Files.createDirectories(root.resolve("src"));
+        Files.writeString(root.resolve("pom.xml"), "<project/>");
+        Files.writeString(root.resolve("src/Main.java"), "class Main {}\n");
+        StringWriter first = new StringWriter();
+        StringWriter errors = new StringWriter();
+        assertEquals(0, commandLine(first, errors).execute("index", root.toString()));
+        assertTrue(first.toString().contains("Index status: COMPLETE"));
+        assertTrue(first.toString().contains("new=1"));
+        StringWriter second = new StringWriter();
+        assertEquals(0, commandLine(second, new StringWriter()).execute("index", root.toString()));
+        assertTrue(second.toString().contains("unchanged=1"));
+        assertTrue(Files.isRegularFile(root.resolve(".explainit/code-index.sqlite")));
+
+        Files.writeString(root.resolve(".explainit/code-index.sqlite"), "corrupt");
+        StringWriter failed = new StringWriter();
+        assertEquals(1, commandLine(failed, new StringWriter()).execute("index", root.toString()));
+        assertTrue(failed.toString().contains("INDEX_STORAGE_FAILED"));
+        assertEquals(2, commandLine(new StringWriter(), new StringWriter())
+            .execute("index", tempDir.resolve("missing").toString()));
+    }
+
+    @Test
+    void indexCommandReturnsFailureWhenOneProjectFails() throws Exception {
+        Path root = tempDir.resolve("portfolio");
+        for (String name : List.of("one", "two")) {
+            Path project = root.resolve(name);
+            Files.createDirectories(project);
+            Files.writeString(project.resolve("pom.xml"), "<project/>");
+            Files.writeString(project.resolve("App.java"), "class App {}\n");
+        }
+        assertEquals(0, commandLine(new StringWriter(), new StringWriter()).execute("index", root.toString()));
+        Files.writeString(root.resolve("one/.explainit/code-index.sqlite"), "corrupt");
+        StringWriter output = new StringWriter();
+        assertEquals(1, commandLine(output, new StringWriter()).execute("index", root.toString()));
+        assertTrue(output.toString().contains("Index status: PARTIAL"));
+        assertTrue(output.toString().contains("INDEX_STORAGE_FAILED"));
+    }
+
+    @Test
     void scanCommandAnalyzesAValidDirectory() throws Exception {
         Path root = tempDir.resolve("project");
         Files.createDirectories(root.resolve("src"));
@@ -71,16 +112,18 @@ class ExplainItCliTest {
     }
 
     @Test
-    void cliShowsHelpWhenNoSubcommandIsProvided() {
+    void cliShowsHelpWhenRequested() {
         StringWriter output = new StringWriter();
         StringWriter errors = new StringWriter();
 
-        int exitCode = commandLine(output, errors).execute();
+        int exitCode = commandLine(output, errors).execute("--help");
 
         assertEquals(0, exitCode);
         assertTrue(output.toString().contains("Usage: explainit"));
         assertTrue(output.toString().contains("scan"));
         assertTrue(output.toString().contains("projects"));
+        assertTrue(output.toString().contains("doctor"));
+        assertTrue(output.toString().contains("ask"));
         assertEquals("", errors.toString());
     }
 

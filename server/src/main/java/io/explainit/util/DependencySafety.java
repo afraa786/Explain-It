@@ -30,4 +30,13 @@ public final class DependencySafety {
     public static boolean safeIdentifier(String value) {
         return value != null && IDENTIFIER.matcher(value).matches() && safeDeclaration(value);
     }
+
+    public static boolean safeVersion(String value) {
+        if (value != null && value.matches("\\$\\{[A-Za-z0-9_.-]+\\}")) {
+            String property = value.substring(2, value.length() - 1);
+            return !property.toLowerCase(Locale.ROOT).startsWith("env.")
+                && safeIdentifier(property);
+        }
+        return safeDeclaration(value);
+    }
 }

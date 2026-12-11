@@ -22,6 +22,228 @@ class CodeIndexServiceTest {
     Path tempDir;
 
     @Test
+    void persistentSnapshotsRestoreAndIncrementallyReplaceChangedAndDeletedFiles() throws Exception {
+        Path root = createRoot("persistent-incremental");
+        createProject(root, "pom.xml", "<project/>", "src/App.java",
+            "package example;\nimport java.util.List;\nclass App extends Base { void oldMethod() {} }\n");
+        Files.writeString(root.resolve("src/Keep.java"), "package example; class Keep {}\n");
+        CodeIndexResult first = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, first.getStatus());
+        IndexedProject original = projectAt(first, ".");
+        String oldId = original.getSymbols().stream()
+            .filter(value -> value.getQualifiedName().equals("example.App.oldMethod"))
+            .findFirst().orElseThrow().getId();
+        assertTrue(Files.isRegularFile(root.resolve(".explainit/code-index.sqlite")));
+
+        CodeIndexService restored = new CodeIndexService();
+        CodeIndexResult unchanged = restored.index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, unchanged.getStatus());
+        assertEquals(2, unchanged.getUnchangedFiles().size());
+        assertEquals(oldId, restored.findSymbol(original.getId(), "example.App.oldMethod").orElseThrow().getId());
+        assertEquals("java.util.List", restored.listImports(original.getId(), "src/App.java").get(0).getModule());
+        assertTrue(restored.lookupRelationships(original.getId(), "example.App").stream()
+            .anyMatch(value -> value.getTargetQualifiedName().equals("Base")));
+
+        Files.writeString(root.resolve("src/App.java"),
+            "package example;\nclass App extends Next { void newMethod() {} }\n");
+        Files.delete(root.resolve("src/Keep.java"));
+        Files.writeString(root.resolve("src/Added.java"), "package example; class Added {}\n");
+        CodeIndexService updated = new CodeIndexService();
+        CodeIndexResult changes = updated.index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, changes.getStatus());
+        assertEquals(List.of("src/App.java"), changes.getChangedFiles());
+        assertEquals(List.of("src/Added.java"), changes.getNewFiles());
+        assertEquals(List.of("src/Keep.java"), changes.getDeletedFiles());
+        assertTrue(updated.findSymbol(original.getId(), "example.App.oldMethod").isEmpty());
+        assertTrue(updated.findSymbol(original.getId(), "example.App.newMethod").isPresent());
+        assertTrue(updated.searchSymbols(original.getId(), "Keep").isEmpty());
+        assertTrue(updated.lookupRelationships(original.getId(), "Base").isEmpty());
+        CodeIndexService again = new CodeIndexService();
+        CodeIndexResult repeated = again.index(root);
+        assertEquals(2, repeated.getUnchangedFiles().size());
+        assertTrue(again.findSymbol(original.getId(), "example.App.newMethod").isPresent());
+        assertTrue(again.searchFiles(original.getId(), "Keep.java").isEmpty());
+    }
+
+    @Test
+    void partialTraversalAcrossInstancesPreservesCompleteSnapshotAndDoesNotDelete() throws Exception {
+        Path root = createRoot("persistent-partial");
+        createProject(root, "pom.xml", "<project/>", "src/App.java",
+            "package example;\nclass App extends Base { void run() {} }\n");
+        Files.writeString(root.resolve("src/Keep.java"), "package example; class Keep {}\n");
+        CodeIndexResult complete = new CodeIndexService().index(root);
+        String id = projectAt(complete, ".").getId();
+        Files.delete(root.resolve("src/Keep.java"));
+        Files.writeString(root.resolve("src/App.java"), "class Broken {\n");
+
+        for (int attempt = 0; attempt < 2; attempt++) {
+            CodeIndexService service = new CodeIndexService();
+            CodeIndexResult partial = service.index(root);
+            assertEquals(CodeIndexStatus.PARTIAL, partial.getStatus());
+            assertTrue(partial.getDeletedFiles().isEmpty());
+            assertTrue(partial.getFileChanges().stream()
+                .noneMatch(change -> change.getType() == CodeIndexFileChange.Type.DELETED));
+            assertTrue(service.findSymbol(id, "example.App.run").isPresent());
+            assertTrue(service.findSymbol(id, "example.Keep").isPresent());
+            assertTrue(service.lookupRelationships(id, "Base").stream()
+                .anyMatch(value -> value.getSourceQualifiedName().equals("example.App")));
+        }
+        Files.writeString(root.resolve("src/App.java"), "package example; class Recovered {}\n");
+        CodeIndexService recovered = new CodeIndexService();
+        CodeIndexResult result = recovered.index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, result.getStatus());
+        assertEquals(List.of("src/Keep.java"), result.getDeletedFiles());
+        assertTrue(recovered.findSymbol(id, "example.Keep").isEmpty());
+    }
+
+    @Test
+    void corruptAndIncompatibleStoresFailWithoutReplacingTheirContents() throws Exception {
+        Path root = createRoot("persistent-corrupt");
+        createProject(root, "pom.xml", "<project/>", "src/App.java", "class App {}\n");
+        assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
+        Path database = root.resolve(".explainit/code-index.sqlite");
+        Files.writeString(database, "not a database");
+        CodeIndexResult corrupt = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.FAILED, corrupt.getStatus());
+        assertIssue(corrupt, CodeIndexIssue.Code.INDEX_STORAGE_FAILED);
+        assertEquals("not a database", Files.readString(database));
+
+        Path other = createRoot("persistent-version");
+        createProject(other, "pom.xml", "<project/>", "App.java", "class App {}\n");
+        assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(other).getStatus());
+        Path versioned = other.resolve(".explainit/code-index.sqlite");
+        try (var connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + versioned);
+             var statement = connection.createStatement()) {
+            statement.execute("PRAGMA user_version=999");
+        }
+        CodeIndexResult incompatible = new CodeIndexService().index(other);
+        assertEquals(CodeIndexStatus.FAILED, incompatible.getStatus());
+        assertIssue(incompatible, CodeIndexIssue.Code.INDEX_STORAGE_FAILED);
+        try (var connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + versioned);
+             var statement = connection.createStatement();
+             var rows = statement.executeQuery("PRAGMA user_version")) {
+            assertTrue(rows.next());
+            assertEquals(999, rows.getInt(1));
+        }
+    }
+
+    @Test
+    void persistenceKeepsProjectsIsolatedAndSearchResultsDeterministic() throws Exception {
+        Path root = createRoot("persistent-isolation");
+        createProject(root.resolve("one"), "pom.xml", "<project/>", "src/App.java",
+            "package one; class Alpha {}\n");
+        createProject(root.resolve("two"), "pom.xml", "<project/>", "src/App.java",
+            "package two; class Beta {}\n");
+        CodeIndexResult first = new CodeIndexService().index(root);
+        String one = projectAt(first, "one").getId();
+        String two = projectAt(first, "two").getId();
+        CodeIndexService service = new CodeIndexService();
+        assertEquals(CodeIndexStatus.COMPLETE, service.index(root).getStatus());
+        assertEquals(1, service.searchSymbols(one, "Alpha").size());
+        assertTrue(service.searchSymbols(two, "Alpha").isEmpty());
+        assertEquals(1, service.searchSymbols(two, "Beta").size());
+        assertTrue(service.searchSymbols(one, "Beta").isEmpty());
+        List<String> order = service.searchFiles(null, "App.java").stream()
+            .map(IndexedFile::getProjectId).toList();
+        assertEquals(order.stream().sorted().toList(), order);
+        CodeIndexService again = new CodeIndexService();
+        assertEquals(CodeIndexStatus.COMPLETE, again.index(root).getStatus());
+        assertEquals(order, again.searchFiles(null, "App.java").stream()
+            .map(IndexedFile::getProjectId).toList());
+    }
+
+    @Test
+    void failedDatabaseUpdateRollsBackAndKeepsPreviousSnapshotSearchable() throws Exception {
+        Path root = createRoot("persistent-rollback");
+        createProject(root, "pom.xml", "<project/>", "src/App.java",
+            "package example; class Old {}\n");
+        CodeIndexResult first = new CodeIndexService().index(root);
+        String id = projectAt(first, ".").getId();
+        Path database = root.resolve(".explainit/code-index.sqlite");
+        try (var connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + database);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE TRIGGER reject_update BEFORE UPDATE ON files "
+                + "BEGIN SELECT RAISE(ABORT, 'test write failure'); END");
+        }
+        Files.writeString(root.resolve("src/App.java"), "package example; class New {}\n");
+        for (int attempt = 0; attempt < 2; attempt++) {
+            CodeIndexService service = new CodeIndexService();
+            CodeIndexResult result = service.index(root);
+            assertEquals(CodeIndexStatus.FAILED, result.getStatus());
+            assertIssue(result, CodeIndexIssue.Code.INDEX_STORAGE_FAILED);
+            assertTrue(service.findSymbol(id, "example.Old").isPresent());
+            assertTrue(service.findSymbol(id, "example.New").isEmpty());
+        }
+        assertEquals(1, new CodeIndexStore().load(root.toRealPath(), id).generation());
+    }
+
+    @Test
+    void staleWriterCannotReplaceNewerSnapshot() throws Exception {
+        Path root = createRoot("persistent-concurrent");
+        createProject(root, "pom.xml", "<project/>", "src/App.java", "class App {}\n");
+        IndexedProject project = projectAt(new CodeIndexService().index(root), ".");
+        CodeIndexStore store = new CodeIndexStore();
+        Path canonical = root.toRealPath();
+        CodeIndexStore.Loaded loaded = store.load(canonical, project.getId());
+        store.save(canonical, loaded.project(), loaded.generation());
+        IOException error = assertThrows(IOException.class,
+            () -> store.save(canonical, loaded.project(), loaded.generation()));
+        assertTrue(error.getMessage().contains("changed during indexing"));
+        assertEquals(2, store.load(canonical, project.getId()).generation());
+    }
+
+    @Test
+    void validSqliteWithMissingRowsIsRejectedAsIncomplete() throws Exception {
+        Path root = createRoot("persistent-missing-rows");
+        createProject(root, "pom.xml", "<project/>", "src/App.java", "class App {}\n");
+        assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
+        Path database = root.resolve(".explainit/code-index.sqlite");
+        try (var connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + database);
+             var statement = connection.createStatement()) {
+            statement.executeUpdate("DELETE FROM symbols");
+            statement.executeUpdate("DELETE FROM files");
+        }
+        CodeIndexResult result = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.FAILED, result.getStatus());
+        assertIssue(result, CodeIndexIssue.Code.INDEX_STORAGE_FAILED);
+    }
+
+    @Test
+    void partialDiscoveryCannotReportOrPersistDeletions() throws Exception {
+        Path root = createRoot("persistent-partial-discovery");
+        createProject(root.resolve("one"), "pom.xml", "<project/>", "src/One.java", "class One {}\n");
+        createProject(root.resolve("two"), "pom.xml", "<project/>", "src/Two.java", "class Two {}\n");
+        CodeIndexResult first = new CodeIndexService().index(root);
+        String two = projectAt(first, "two").getId();
+        Files.writeString(root.resolve("one/pom.xml"), "<project>");
+        Files.delete(root.resolve("two/src/Two.java"));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            CodeIndexService service = new CodeIndexService();
+            CodeIndexResult partial = service.index(root);
+            assertEquals(CodeIndexStatus.PARTIAL, partial.getStatus());
+            assertTrue(partial.getDeletedFiles().isEmpty());
+            assertTrue(partial.getFileChanges().stream()
+                .noneMatch(change -> change.getType() == CodeIndexFileChange.Type.DELETED));
+            assertFalse(service.searchFiles(two, "Two.java").isEmpty());
+        }
+    }
+
+    @Test
+    void indexDirectoryIsExcludedEvenWithCustomTraversalExclusions() throws Exception {
+        Path root = createRoot("persistent-exclusion");
+        createProject(root, "pom.xml", "<project/>", "src/App.java", "class App {}\n");
+        Files.createDirectories(root.resolve(".explainit/nested"));
+        Files.writeString(root.resolve(".explainit/nested/Hidden.java"), "class Hidden {}\n");
+        FileTraversalPolicy policy = FileTraversalPolicy.builder()
+            .excludedDirectoryNames(Set.of()).excludedRelativePaths(Set.of()).build();
+        CodeIndexService service = new CodeIndexService(new ProjectDiscoveryService(policy));
+        CodeIndexResult result = service.index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, result.getStatus());
+        assertTrue(service.searchSymbols(projectAt(result, ".").getId(), "Hidden").isEmpty());
+        assertTrue(Files.isRegularFile(root.resolve(".explainit/code-index.sqlite")));
+    }
+
+    @Test
     void indexesEverySupportedLanguage() throws Exception {
         Path root = createRoot("languages");
         createProject(root.resolve("java"), "pom.xml", "<project/>",
@@ -479,6 +701,8 @@ class CodeIndexServiceTest {
         Files.delete(root.resolve("one/pom.xml"));
         Files.delete(root.resolve("one/src/App.java"));
         Files.delete(root.resolve("one/src"));
+        Files.delete(root.resolve("one/.explainit/code-index.sqlite"));
+        Files.delete(root.resolve("one/.explainit"));
         Files.delete(root.resolve("one"));
         CodeIndexResult removed = service.index(root);
         assertEquals(CodeIndexStatus.COMPLETE, removed.getStatus());
