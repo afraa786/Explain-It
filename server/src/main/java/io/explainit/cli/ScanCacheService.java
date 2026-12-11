@@ -4,6 +4,9 @@ import io.explainit.scan.ProjectScanProjectResult;
 import io.explainit.scan.ProjectScanResult;
 import io.explainit.scan.ProjectScanStatus;
 import io.explainit.scan.ProjectScanSummary;
+import io.explainit.scan.ProjectScanProjectStatus;
+import io.explainit.discovery.DiscoveryStatus;
+import io.explainit.util.DependencySafety;
 
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -13,6 +16,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
+import java.util.HashSet;
 import tools.jackson.databind.ObjectMapper;
 
 final class ScanCacheService {
@@ -50,6 +55,7 @@ final class ScanCacheService {
             );
         }
         LatestScanMetadata metadata = metadata(result);
+        validate(metadata);
         try {
             Files.createDirectories(cacheDirectory);
             Path temporary = Files.createTempFile(
@@ -94,8 +100,7 @@ final class ScanCacheService {
             return Optional.of(metadata);
         } catch (RuntimeException e) {
             throw new CacheException(
-                "The latest scan cache is malformed or unreadable: "
-                    + e.getMessage(),
+                "The latest scan cache is malformed or unreadable.",
                 e
             );
         }
@@ -140,12 +145,98 @@ final class ScanCacheService {
         if (metadata == null) {
             throw new CacheException("The latest scan cache is empty or malformed.", null);
         }
-        if (metadata.getSchemaVersion() != LatestScanMetadata.SCHEMA_VERSION) {
+        if (metadata.getSchemaVersion() != 1
+            && metadata.getSchemaVersion() != LatestScanMetadata.SCHEMA_VERSION) {
             throw new CacheException(
                 "The latest scan cache uses an unsupported schema version.",
                 null
             );
         }
+        LatestScanMetadata.Summary summary = metadata.getSummary();
+        int succeeded = 0, partial = 0, failed = 0, skipped = 0, containers = 0;
+        Set<String> paths = new HashSet<>();
+        for (LatestScanMetadata.Project project : metadata.getProjects()) {
+            if (project == null || project.getName().isBlank() || project.getRelativePath().isBlank()
+                || !validRelativePath(project.getRelativePath())
+                || !paths.add(project.getRelativePath().replace('\\', '/'))) {
+                throw invalidCache();
+            }
+
+            switch (project.getStatus()) {
+                case SUCCEEDED: succeeded++; break;
+                case PARTIAL: partial++; break;
+                case FAILED: failed++; break;
+                case SKIPPED: skipped++; break;
+                case CONTAINER: containers++; break;
+                default: throw invalidCache();
+            }
+            if (metadata.getSchemaVersion() == LatestScanMetadata.SCHEMA_VERSION) {
+                List<TechnologyEvidence> evidence = project.getTechnologyEvidence();
+                boolean usable = project.getStatus() == ProjectScanProjectStatus.SUCCEEDED
+                    || project.getStatus() == ProjectScanProjectStatus.PARTIAL;
+                if ((usable && evidence == null) || (!usable && evidence != null)) throw invalidCache();
+                if (evidence != null) {
+                    for (TechnologyEvidence item : evidence) {
+                        if (!validEvidence(item, project.getRelativePath())) throw invalidCache();
+                    }
+                }
+            }
+        }
+        int total = metadata.getProjects().size();
+        if (summary.getDiscoveredCount() != total || summary.getSucceededCount() != succeeded
+            || summary.getPartialCount() != partial || summary.getFailedCount() != failed
+            || summary.getSkippedCount() != skipped || summary.getContainerCount() < containers
+            || summary.getContainerCount() > total || summary.getAnalyzableCount() < succeeded + partial + failed
+            || summary.getAnalyzableCount() > total || metadata.getScanRootName().isBlank()
+            || metadata.getScanStatus() == ProjectScanStatus.FAILED
+            || metadata.getDiscoveryStatus() == DiscoveryStatus.FAILED
+            || (metadata.getScanStatus() == ProjectScanStatus.COMPLETE
+                && (metadata.getDiscoveryStatus() != DiscoveryStatus.COMPLETE
+                    || partial + failed + skipped > 0))) {
+            throw invalidCache();
+        }
+    }
+
+    private boolean validRelativePath(String path) {
+        String normalized = path.replace('\\', '/');
+        if (".".equals(normalized)) return true;
+        if (normalized.startsWith("/") || normalized.endsWith("/")
+            || normalized.contains("//") || normalized.contains(":")
+            || normalized.indexOf('\0') >= 0) return false;
+        for (String part : normalized.split("/")) {
+            if (part.equals(".") || part.equals("..")) return false;
+        }
+        return true;
+    }
+
+    private boolean validEvidence(TechnologyEvidence item, String path) {
+        if (item == null || !path.equals(item.getProjectPath())
+            || !Set.of("Languages", "Frameworks", "Build tools", "Libraries and dependencies",
+                "Databases", "ORMs", "Data tools", "Security", "Infrastructure").contains(item.getCategory())
+            || !Set.of("filename/extension inference", "inferred metadata", "dependency manifest",
+                "configuration").contains(item.getSource())
+            || !(TechnologyEvidence.SAFE_REASONS.contains(item.getExplanation())
+                || Set.of("Language inferred from file extensions.",
+                "Build tool inferred from project metadata.",
+                "Dependency declaration collected from a manifest; exact file unavailable.",
+                "Infrastructure configuration filename detected.",
+                "Analyzer supplied no detailed evidence.",
+                "Analyzer matched a dependency or package marker; declaration may not be verified.",
+                "Analyzer matched configuration text; contents are not stored.",
+                "Analyzer detected a configuration filename.",
+                "Analyzer inferred this from a project file or directory.").contains(item.getExplanation()))) {
+            return false;
+        }
+        String name = item.getName();
+        return "Libraries and dependencies".equals(item.getCategory())
+            ? DependencySafety.safeIdentifier(name)
+            : name.matches("[A-Za-z0-9][A-Za-z0-9 .()+#/-]{0,100}")
+                && (DependencySafety.safeDeclaration(name)
+                    || Set.of("BCrypt (Password Hashing)", "BCryptjs (Password Hashing)").contains(name));
+    }
+
+    private CacheException invalidCache() {
+        return new CacheException("The latest scan cache is inconsistent or contains invalid evidence.", null);
     }
 
     static final class CacheException extends Exception {

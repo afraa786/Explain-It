@@ -13,7 +13,7 @@ import java.util.Objects;
 
 final class LatestScanMetadata {
 
-    static final int SCHEMA_VERSION = 1;
+    static final int SCHEMA_VERSION = 2;
 
     private final int schemaVersion;
     private final ProjectScanStatus scanStatus;

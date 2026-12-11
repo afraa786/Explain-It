@@ -53,8 +53,12 @@ public final class ProfileCommand implements Callable<Integer> {
             summary.getDiscoveredCount(), summary.getSucceededCount(), summary.getPartialCount(),
             summary.getFailedCount(), summary.getSkippedCount(), summary.getContainerCount());
         out.println("Detections are heuristic evidence, not proof of usage or proficiency.");
-        boolean incomplete = metadata.getScanStatus() != io.explainit.scan.ProjectScanStatus.COMPLETE
+        boolean incomplete = metadata.getSchemaVersion() == 1
+            || metadata.getScanStatus() != io.explainit.scan.ProjectScanStatus.COMPLETE
             || metadata.getDiscoveryStatus() != io.explainit.discovery.DiscoveryStatus.COMPLETE;
+        if (metadata.getSchemaVersion() == 1) {
+            out.println("Legacy cache: profile evidence is unavailable or unverified. Run a new scan.");
+        }
         for (LatestScanMetadata.Project project : metadata.getProjects()) {
             if (project.getStatus() == ProjectScanProjectStatus.PARTIAL
                 || project.getStatus() == ProjectScanProjectStatus.FAILED

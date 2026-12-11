@@ -80,7 +80,10 @@ public final class ScanCommand implements Callable<Integer> {
             return 1;
         }
 
-        if (result.getStatus() != ProjectScanStatus.FAILED) {
+        ProjectScanSummary summary = result.getSummary();
+        boolean allFailed = summary.getAnalyzableCount() > 0
+            && summary.getFailedCount() == summary.getAnalyzableCount();
+        if (result.getStatus() != ProjectScanStatus.FAILED && !allFailed) {
             try {
                 cacheService.save(result);
             } catch (ScanCacheService.CacheException e) {
@@ -89,8 +92,16 @@ public final class ScanCommand implements Callable<Integer> {
             }
         }
         printResult(result, out);
-        if (result.getStatus() == ProjectScanStatus.FAILED) {
+        if (allFailed) {
+            out.println("All analyzable projects failed; the previous scan cache was preserved.");
             return 1;
+        }
+        if (result.getStatus() == ProjectScanStatus.FAILED) {
+            out.println("The previous scan cache was preserved.");
+            return 1;
+        }
+        if (summary.getAnalyzableCount() == 0) {
+            out.println("No analyzable projects were found; the empty scan was saved.");
         }
         return 0;
     }

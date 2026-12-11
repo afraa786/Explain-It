@@ -7,6 +7,7 @@ import io.explainit.dto.FrameworkDetectionResult;
 import io.explainit.dto.ProjectMetadata;
 import io.explainit.scan.ProjectScanProjectResult;
 import io.explainit.scan.ProjectScanProjectStatus;
+import io.explainit.util.DependencySafety;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -26,36 +27,33 @@ final class TechnologyProfile {
         }
         ProjectMetadata metadata = project.getMetadata();
         List<TechnologyEvidence> evidence = new ArrayList<>();
+        String path = project.getRelativePath();
         if (metadata.getLanguages() != null) {
             for (String language : metadata.getLanguages()) {
-                add(evidence, language, "Languages", "source file extensions");
+                add(evidence, language, "Languages", "filename/extension inference", "Language inferred from file extensions.", path);
             }
         }
         FrameworkDetectionResult frameworks = metadata.getFrameworkDetection();
         if (frameworks != null) {
-            addDetections(evidence, frameworks.getFrameworks(), "Frameworks");
+            addDetections(evidence, frameworks.getFrameworks(), "Frameworks", path);
             if (frameworks.getBuildSystem() != null) {
-                addDetection(evidence, frameworks.getBuildSystem(), "Build tools");
+                addDetection(evidence, frameworks.getBuildSystem(), "Build tools", path);
             }
         }
         BuildInfo build = metadata.getBuildInfo();
         if (build != null) {
-            add(evidence, build.getBuildTool(), "Build tools", "project metadata");
-            // The build analyzer parses Maven coordinates structurally. Its other
-            // dependency collectors also match arbitrary manifest fields.
-            if ("Maven".equalsIgnoreCase(build.getBuildTool())
-                && build.getDependencies() != null) {
+            add(evidence, build.getBuildTool(), "Build tools", "inferred metadata", "Build tool inferred from project metadata.", path);
+            if (build.getDependencies() != null) {
                 for (String dependency : build.getDependencies()) {
-                    if (dependency != null && dependency.matches(
-                        "[A-Za-z0-9_.-]{1,80}:[A-Za-z0-9_.-]{1,80}")) {
-                        add(evidence, dependency, "Libraries and dependencies",
-                            "manifest dependency (analyzer result)");
+                    if (DependencySafety.safeIdentifier(dependency)) {
+                        add(evidence, dependency, "Libraries and dependencies", "dependency manifest",
+                            "Dependency declaration collected from a manifest; exact file unavailable.", path);
                     }
                 }
             }
         }
-        addDetections(evidence, metadata.getDataLayerDetections(), null);
-        addDetections(evidence, metadata.getSecurityDetections(), "Security");
+        addDetections(evidence, metadata.getDataLayerDetections(), null, path);
+        addDetections(evidence, metadata.getSecurityDetections(), "Security", path);
         if (metadata.getConfigFiles() != null) {
             for (ConfigFile file : metadata.getConfigFiles()) {
                 if (file == null || !"Infrastructure".equals(file.getPurpose())) {
@@ -63,7 +61,8 @@ final class TechnologyProfile {
                 }
                 String name = infrastructureName(file.getFile());
                 if (name != null) {
-                    add(evidence, name, "Infrastructure", "configuration file: " + file.getFile());
+                    add(evidence, name, "Infrastructure", "filename/extension inference",
+                        "Infrastructure configuration filename detected.", path);
                 }
             }
         }
@@ -84,19 +83,19 @@ final class TechnologyProfile {
     }
 
     private static void addDetections(
-        List<TechnologyEvidence> evidence, List<DetectionResult> detections, String category
+        List<TechnologyEvidence> evidence, List<DetectionResult> detections, String category, String path
     ) {
         if (detections != null) {
             for (DetectionResult detection : detections) {
                 if (detection != null) {
-                    addDetection(evidence, detection, category);
+                    addDetection(evidence, detection, category, path);
                 }
             }
         }
     }
 
     private static void addDetection(
-        List<TechnologyEvidence> evidence, DetectionResult detection, String category
+        List<TechnologyEvidence> evidence, DetectionResult detection, String category, String path
     ) {
         String actualCategory = category;
         if (actualCategory == null) {
@@ -108,38 +107,47 @@ final class TechnologyProfile {
             else return;
         }
         if (detection.getEvidence() == null || detection.getEvidence().isEmpty()) {
-            add(evidence, detection.getName(), actualCategory, "project metadata");
+            add(evidence, detection.getName(), actualCategory, "inferred metadata",
+                "Analyzer supplied no detailed evidence.", path);
             return;
         }
         for (String item : detection.getEvidence()) {
             if (item == null) continue;
             String lower = item.toLowerCase(Locale.ROOT);
             String source;
+            String explanation;
             if (lower.startsWith("dependency:") || lower.contains("package:")
                 || lower.contains("dependency:")) {
-                source = "manifest heuristic";
+                source = "dependency manifest";
+                explanation = "Analyzer matched a dependency or package marker; declaration may not be verified.";
             } else if (lower.startsWith("config:")) {
-                source = "configuration heuristic";
-            } else if (lower.equals("file: corsconfig.java")) {
-                source = "source filename: CorsConfig.java";
+                source = "configuration";
+                explanation = "Analyzer matched configuration text; contents are not stored.";
             } else if (lower.equals("file: application.properties")
                 || lower.equals("file: schema.prisma")) {
-                source = "configuration file: " + item.substring("File: ".length());
+                source = "filename/extension inference";
+                explanation = "Analyzer detected a configuration filename.";
             } else {
-                source = "project file or directory heuristic";
+                source = "filename/extension inference";
+                explanation = "Analyzer inferred this from a project file or directory.";
             }
-            add(evidence, detection.getName(), actualCategory, source);
+            if (detection.getReason() != null
+                && TechnologyEvidence.SAFE_REASONS.contains(detection.getReason())) {
+                explanation = detection.getReason();
+            }
+            add(evidence, detection.getName(), actualCategory, source, explanation, path);
         }
     }
 
-    private static void add(List<TechnologyEvidence> evidence, String name, String category, String source) {
+    private static void add(List<TechnologyEvidence> evidence, String name, String category, String source, String explanation, String path) {
         if (name != null && !name.isBlank() && !"Unknown".equalsIgnoreCase(name)) {
-            evidence.add(new TechnologyEvidence(name.trim(), category, source));
+            evidence.add(new TechnologyEvidence(name.trim(), category, source, path, explanation));
         }
     }
 
     static Map<String, Map<String, Map<String, TreeSet<String>>>> aggregate(LatestScanMetadata metadata) {
         Map<String, Map<String, Map<String, TreeSet<String>>>> result = new TreeMap<>();
+        if (metadata.getSchemaVersion() == 1) return result;
         for (LatestScanMetadata.Project project : metadata.getProjects()) {
             if (project.getStatus() != ProjectScanProjectStatus.SUCCEEDED
                 && project.getStatus() != ProjectScanProjectStatus.PARTIAL) continue;
@@ -150,7 +158,7 @@ final class TechnologyProfile {
                 result.computeIfAbsent(item.getCategory(), ignored -> new TreeMap<>(String.CASE_INSENSITIVE_ORDER))
                     .computeIfAbsent(item.getName(), ignored -> new TreeMap<>())
                     .computeIfAbsent(projectLabel, ignored -> new TreeSet<>())
-                    .add(item.getSource());
+                    .add(item.getSource() + ": " + item.getExplanation());
             }
         }
         return result;

@@ -13,15 +13,17 @@ java -cp "target/classes;target/dependency/*" io.explainit.cli.ExplainItCli scan
 java -cp "target/classes;target/dependency/*" io.explainit.cli.ExplainItCli profile
 ```
 
-The latest non-failed scan stores metadata under
+The latest usable scan stores metadata under
 `%USERPROFILE%\.explainit\latest-scan.json`; `profile` reads that cache without
-rescanning. Older caches do not contain profile evidence and require a new scan.
+rescanning. Legacy caches require a new scan for verified profile evidence.
+If every analyzable project fails, the previous cache is preserved; a scan
+with no analyzable projects saves an empty result.
 Partial or failed project analyses make the profile incomplete. Detections are
 heuristics, not proof of usage or proficiency: source languages are inferred
 from file extensions, while framework and data detections can be based on
-manifest text, configuration, or filenames. Dependency listings currently
-include only Maven-style coordinates retained by the existing build analyzer;
-messaging and cloud categories are not independently detected.
+manifest text, configuration, or filenames. Dependency parsing is conservative:
+unsupported declaration forms are omitted and the exact manifest is not retained.
+Messaging and cloud categories are not independently detected.
 
 ## System Design
 
