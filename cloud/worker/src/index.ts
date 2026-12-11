@@ -233,6 +233,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
+    if (env.ENVIRONMENT !== "development" && new URL(request.url).protocol !== "https:") {
+      return error(400, "https_required", "HTTPS is required.");
+    }
     const origin = request.headers.get("Origin");
     const allowed = allowedOrigin(env);
     if (origin && origin !== allowed) return error(403, "origin_not_allowed", "Origin not allowed.");

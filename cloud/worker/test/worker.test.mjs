@@ -105,6 +105,7 @@ test('rejects invalid and oversized requests without calling AI or consuming quo
     assert.equal((await worker.fetch(request(tokens[0], body), env)).status, 400);
   }
   assert.equal((await worker.fetch(request(tokens[0], 'x'.repeat(16385)), env)).status, 413);
+  assert.equal((await worker.fetch(request(tokens[0], 'x'.repeat(16385), { 'Content-Length': '1' }), env)).status, 413);
   assert.equal((await worker.fetch(request(tokens[0], payload, { 'Content-Type': 'text/plain' }), env)).status, 415);
   assert.equal(calls.length, 0);
   assert.equal(storage.data.size, 0);
@@ -124,6 +125,7 @@ test('enforces exact CORS origins, while allowing originless CLI requests', asyn
   env.ALLOWED_ORIGIN = 'http://site.example';
   assert.equal((await worker.fetch(request(tokens[0], payload, { Origin: 'http://site.example' }), env)).status, 403);
   assert.equal((await worker.fetch(new Request('https://worker.example/health'), env)).status, 200);
+  assert.equal((await worker.fetch(new Request('http://worker.example/health'), env)).status, 400);
 });
 
 test('rate limit is atomic for concurrent requests and resets at the next minute', async () => {
@@ -181,6 +183,8 @@ test('returns safe errors for Workers AI and quota failures and counts failed in
   assert.equal(storage.data.get('global').daily, 1);
   env.AI.run = async () => ({ response: 'not JSON' });
   assert.equal((await worker.fetch(request(), env)).status, 502);
+  env.AI.run = async () => ({ response: '{}', usage: { completion_tokens: 768 } });
+  assert.equal((await (await worker.fetch(request(), env)).json()).choices[0].finish_reason, 'length');
   env.QUOTAS.get = () => ({ fetch: async () => { throw new Error('storage error'); } });
   response = await worker.fetch(request(), env);
   assert.equal(response.status, 503);

@@ -117,7 +117,7 @@ base such as an endpoint ending in `/v1`, and set `EXPLAINIT_CLOUD_MODEL`.
 `EXPLAINIT_CLOUD_API_KEY` is optional and, when provided, is sent as a bearer
 authorization header. Do not put credentials in the URL or project files.
 The configured service must support JSON-object chat completions and return
-the configured model name. Cloudflare deployment is not part of this phase.
+the configured model name.
 The selected service may charge for requests. `explainit doctor` checks local
 Ollama readiness, not cloud readiness.
 
@@ -148,6 +148,10 @@ API abstraction. It is not used by CLI indexing or semantic search: document
 embeddings and the published index remain local, and cloud vectors cannot be
 mixed with local vectors. Cloud embedding requests also require per-request
 review and do not send source documents.
+
+An optional, separately deployed beta Worker is documented in
+[`cloud/worker/README.md`](cloud/worker/README.md). It is not deployed by
+installing or running the CLI.
 
 ## Local embedding infrastructure
 
