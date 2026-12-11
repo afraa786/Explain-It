@@ -1,8 +1,7 @@
 package io.explainit.analyzer;
 
 import io.explainit.dto.*;
-import io.explainit.util.FileScanner;
-import io.explainit.util.PomParser;
+import io.explainit.util.ProjectAnalysisContext;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -24,13 +23,18 @@ public class EntryPointAnalyzer implements IProjectAnalyzer {
     
     @Override
     public AnalysisResult analyze(Path projectRoot) throws Exception {
+        return analyze(ProjectAnalysisContext.scan(projectRoot));
+    }
+
+    @Override
+    public AnalysisResult analyze(ProjectAnalysisContext context) {
         EntryPointAnalysisResult result = new EntryPointAnalysisResult();
         List<EntryPoint> entryPoints = new ArrayList<>();
         
-        List<Path> javaFiles = FileScanner.findFilesByExtension(projectRoot, "java");
+        List<Path> javaFiles = context.findFilesByExtension("java");
         
         // Priority 1: Find @SpringBootApplication with main method
-        EntryPoint primaryEntry = findPrimarySpringBootEntry(javaFiles);
+        EntryPoint primaryEntry = findPrimarySpringBootEntry(context, javaFiles);
         if (primaryEntry != null) {
             result.setPrimaryEntryPoint(primaryEntry.getClassName());
             result.setEntryType("SPRING_BOOT");
@@ -39,7 +43,7 @@ public class EntryPointAnalyzer implements IProjectAnalyzer {
         
         // Priority 2: Find regular main methods
         if (primaryEntry == null) {
-            EntryPoint mainEntry = findMainMethodEntry(javaFiles);
+            EntryPoint mainEntry = findMainMethodEntry(context, javaFiles);
             if (mainEntry != null) {
                 primaryEntry = mainEntry;
                 result.setPrimaryEntryPoint(mainEntry.getClassName());
@@ -49,10 +53,10 @@ public class EntryPointAnalyzer implements IProjectAnalyzer {
         }
         
         // Priority 3: Find ApplicationRunner / CommandLineRunner implementations
-        findRunnerImplementations(javaFiles, entryPoints);
+        findRunnerImplementations(context, javaFiles, entryPoints);
         
         // Also detect controller entry points
-        findControllerEntryPoints(javaFiles, entryPoints);
+        findControllerEntryPoints(context, javaFiles, entryPoints);
         
         if (primaryEntry == null && !entryPoints.isEmpty()) {
             primaryEntry = entryPoints.get(0);
@@ -67,40 +71,44 @@ public class EntryPointAnalyzer implements IProjectAnalyzer {
         return result;
     }
     
-    private EntryPoint findPrimarySpringBootEntry(List<Path> javaFiles) throws Exception {
+    private EntryPoint findPrimarySpringBootEntry(ProjectAnalysisContext context, List<Path> javaFiles) {
         for (Path javaFile : javaFiles) {
-            String content = FileScanner.readFileAsString(javaFile);
+            String content = context.readFileAsString(javaFile);
             
             if (SPRING_BOOT_APP_PATTERN.matcher(content).find() && 
                 MAIN_METHOD_PATTERN.matcher(content).find()) {
-                return createEntryPoint(javaFile, content, "Spring Boot Application");
+                return createEntryPoint(context, javaFile, content, "Spring Boot Application");
             }
         }
         return null;
     }
     
-    private EntryPoint findMainMethodEntry(List<Path> javaFiles) throws Exception {
+    private EntryPoint findMainMethodEntry(ProjectAnalysisContext context, List<Path> javaFiles) {
         for (Path javaFile : javaFiles) {
-            String content = FileScanner.readFileAsString(javaFile);
+            String content = context.readFileAsString(javaFile);
             
             if (MAIN_METHOD_PATTERN.matcher(content).find()) {
-                return createEntryPoint(javaFile, content, "Java Application");
+                return createEntryPoint(context, javaFile, content, "Java Application");
             }
         }
         return null;
     }
     
-    private void findRunnerImplementations(List<Path> javaFiles, List<EntryPoint> entryPoints) throws Exception {
+    private void findRunnerImplementations(
+        ProjectAnalysisContext context,
+        List<Path> javaFiles,
+        List<EntryPoint> entryPoints
+    ) {
         for (Path javaFile : javaFiles) {
-            String content = FileScanner.readFileAsString(javaFile);
+            String content = context.readFileAsString(javaFile);
             
             if (APPLICATION_RUNNER_PATTERN.matcher(content).find()) {
-                EntryPoint ep = createEntryPoint(javaFile, content, "ApplicationRunner");
+                EntryPoint ep = createEntryPoint(context, javaFile, content, "ApplicationRunner");
                 if (!entryPoints.stream().anyMatch(e -> e.getClassName().equals(ep.getClassName()))) {
                     entryPoints.add(ep);
                 }
             } else if (COMMAND_LINE_RUNNER_PATTERN.matcher(content).find()) {
-                EntryPoint ep = createEntryPoint(javaFile, content, "CommandLineRunner");
+                EntryPoint ep = createEntryPoint(context, javaFile, content, "CommandLineRunner");
                 if (!entryPoints.stream().anyMatch(e -> e.getClassName().equals(ep.getClassName()))) {
                     entryPoints.add(ep);
                 }
@@ -108,19 +116,20 @@ public class EntryPointAnalyzer implements IProjectAnalyzer {
         }
     }
     
-    private void findControllerEntryPoints(List<Path> javaFiles, List<EntryPoint> entryPoints) throws Exception {
+    private void findControllerEntryPoints(
+        ProjectAnalysisContext context,
+        List<Path> javaFiles,
+        List<EntryPoint> entryPoints
+    ) {
         for (Path javaFile : javaFiles) {
-            String content = FileScanner.readFileAsString(javaFile);
+            String content = context.readFileAsString(javaFile);
             
             if (CONTROLLER_PATTERN.matcher(content).find()) {
                 String className = extractClassName(javaFile, content);
                 String packageName = extractPackageName(content);
                 String fullyQualifiedName = packageName.isEmpty() ? className : packageName + "." + className;
                 
-                String relativePath = javaFile.toString().replaceAll("\\\\", "/");
-                if (relativePath.contains("expo/")) {
-                    relativePath = relativePath.substring(relativePath.indexOf("expo/") + 5);
-                }
+                String relativePath = context.getFiles().relativePath(javaFile);
                 
                 // Extract request mapping methods
                 Matcher methodMatcher = METHOD_PATTERN.matcher(content);
@@ -153,15 +162,17 @@ public class EntryPointAnalyzer implements IProjectAnalyzer {
         }
     }
     
-    private EntryPoint createEntryPoint(Path javaFile, String content, String description) {
+    private EntryPoint createEntryPoint(
+        ProjectAnalysisContext context,
+        Path javaFile,
+        String content,
+        String description
+    ) {
         String className = extractClassName(javaFile, content);
         String packageName = extractPackageName(content);
         String fullyQualifiedName = packageName.isEmpty() ? className : packageName + "." + className;
         
-        String relativePath = javaFile.toString().replaceAll("\\\\", "/");
-        if (relativePath.contains("expo/")) {
-            relativePath = relativePath.substring(relativePath.indexOf("expo/") + 5);
-        }
+        String relativePath = context.getFiles().relativePath(javaFile);
         
         return new EntryPoint(
             relativePath,

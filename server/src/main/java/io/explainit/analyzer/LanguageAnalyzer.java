@@ -1,7 +1,7 @@
 package io.explainit.analyzer;
 
 import io.explainit.dto.LanguageAnalysisResult;
-import io.explainit.util.FileScanner;
+import io.explainit.util.ProjectAnalysisContext;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -26,9 +26,14 @@ public class LanguageAnalyzer implements IProjectAnalyzer {
     
     @Override
     public LanguageAnalysisResult analyze(Path projectRoot) throws Exception {
+        return analyze(ProjectAnalysisContext.scan(projectRoot));
+    }
+
+    @Override
+    public LanguageAnalysisResult analyze(ProjectAnalysisContext context) {
         LanguageAnalysisResult result = new LanguageAnalysisResult();
         
-        Set<String> extensions = FileScanner.getAllFileExtensions(projectRoot);
+        Set<String> extensions = context.getAllFileExtensions();
         Set<String> languages = new LinkedHashSet<>();
         
         for (String ext : extensions) {

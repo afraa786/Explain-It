@@ -1,74 +1,29 @@
 package io.explainit.util;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Set;
-import java.util.stream.Stream;
 
 /**
- * Calculates total project size with intelligent exclusion of common directories.
- * This gives developers a realistic sense of their codebase footprint.
+ * Calculates project size from the shared, exclusion-aware traversal result.
  */
 public class ProjectSizeCalculator {
-
-    private static final Set<String> EXCLUDED_DIRECTORIES = Set.of(
-        ".git",
-        "node_modules",
-        "target",
-        "build",
-        ".venv",
-        "venv",
-        "dist",
-        ".next",
-        ".nuxt",
-        "__pycache__",
-        ".pytest_cache",
-        ".gradle",
-        ".maven",
-        ".m2",
-        "bin",
-        "obj",
-        ".DS_Store",
-        ".idea",
-        ".vscode"
-    );
 
     /**
      * @return [totalSizeBytes, totalFileCount]
      */
     public static long[] calculateProjectSize(Path projectRoot) throws IOException {
-        try (Stream<Path> stream = Files.walk(projectRoot)) {
-
-            var stats = stream
-                .filter(Files::isRegularFile)
-                .filter(path -> !isInExcludedDirectory(path))
-                .mapToLong(path -> {
-                    try {
-                        return Files.size(path);
-                    } catch (IOException e) {
-                        return 0L; // ignore unreadable files
-                    }
-                })
-                .summaryStatistics();
-
-            return new long[]{
-                stats.getSum(),
-                stats.getCount()
-            };
+        ProjectAnalysisContext context = ProjectAnalysisContext.scan(projectRoot);
+        if (context.getScanResult().isPartial()) {
+            throw new IOException("Filesystem traversal was incomplete.");
         }
+        return calculateProjectSize(context);
     }
 
-    private static boolean isInExcludedDirectory(Path path) {
-        Path current = path;
-        while (current != null) {
-            Path fileName = current.getFileName();
-            if (fileName != null && EXCLUDED_DIRECTORIES.contains(fileName.toString())) {
-                return true;
-            }
-            current = current.getParent();
-        }
-        return false;
+    public static long[] calculateProjectSize(ProjectAnalysisContext context) {
+        return new long[] {
+            context.getScanResult().getTotalSizeBytes(),
+            context.getScanResult().getFilesVisited()
+        };
     }
 
     public static double bytesToMB(long bytes) {

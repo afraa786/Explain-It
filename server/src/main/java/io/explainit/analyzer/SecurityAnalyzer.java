@@ -2,8 +2,8 @@ package io.explainit.analyzer;
 
 import io.explainit.dto.DetectionResult;
 import io.explainit.dto.SecurityAnalysisResult;
-import io.explainit.util.FileScanner;
 import io.explainit.util.PomParser;
+import io.explainit.util.ProjectAnalysisContext;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.*;
@@ -61,33 +61,40 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
     
     @Override
     public SecurityAnalysisResult analyze(Path projectRoot) throws Exception {
+        return analyze(ProjectAnalysisContext.scan(projectRoot));
+    }
+
+    @Override
+    public SecurityAnalysisResult analyze(ProjectAnalysisContext context) {
         SecurityAnalysisResult result = new SecurityAnalysisResult();
         List<DetectionResult> securityDetections = new ArrayList<>();
         
         // Detect authentication mechanisms
-        securityDetections.addAll(detectAuthentication(projectRoot));
+        securityDetections.addAll(detectAuthentication(context));
         
         // Detect encryption
-        securityDetections.addAll(detectEncryption(projectRoot));
+        securityDetections.addAll(detectEncryption(context));
         
         // Detect CORS configuration
-        securityDetections.addAll(detectCORS(projectRoot));
+        securityDetections.addAll(detectCORS(context));
         
         // Detect security configuration files
-        securityDetections.addAll(detectSecurityConfigs(projectRoot));
+        securityDetections.addAll(detectSecurityConfigs(context));
         
         result.setDetections(securityDetections);
         result.setSuccess(true);
         return result;
     }
     
-    private List<DetectionResult> detectAuthentication(Path projectRoot) throws IOException {
+    private List<DetectionResult> detectAuthentication(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
         // Check Maven dependencies
-        Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+        Optional<Path> pomPath = context.findFile("pom.xml");
         if (pomPath.isPresent()) {
-            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(pomPath.get());
+            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(
+                context.readFileAsString(pomPath.get())
+            );
             
             for (PomParser.Dependency dep : deps) {
                 // Spring Security
@@ -129,9 +136,9 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         }
         
         // Check npm dependencies
-        Optional<Path> packageJsonPath = FileScanner.findFile(projectRoot, "package.json");
+        Optional<Path> packageJsonPath = context.findFile("package.json");
         if (packageJsonPath.isPresent()) {
-            String content = FileScanner.readFileAsString(packageJsonPath.get());
+            String content = context.readFileAsString(packageJsonPath.get());
             
             if (content.contains("jsonwebtoken")) {
                 results.add(new DetectionResult(
@@ -165,9 +172,9 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         }
         
         // Check Python requirements
-        Optional<Path> requirementsPath = FileScanner.findFile(projectRoot, "requirements.txt");
+        Optional<Path> requirementsPath = context.findFile("requirements.txt");
         if (requirementsPath.isPresent()) {
-            String content = FileScanner.readFileAsString(requirementsPath.get());
+            String content = context.readFileAsString(requirementsPath.get());
             
             if (content.contains("django-rest-framework") || content.contains("djangorestframework")) {
                 results.add(new DetectionResult(
@@ -203,13 +210,15 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         return results;
     }
     
-    private List<DetectionResult> detectEncryption(Path projectRoot) throws IOException {
+    private List<DetectionResult> detectEncryption(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
         // Check Maven dependencies
-        Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+        Optional<Path> pomPath = context.findFile("pom.xml");
         if (pomPath.isPresent()) {
-            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(pomPath.get());
+            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(
+                context.readFileAsString(pomPath.get())
+            );
             
             for (PomParser.Dependency dep : deps) {
                 // BCrypt
@@ -239,9 +248,9 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         }
         
         // Check npm dependencies
-        Optional<Path> packageJsonPath = FileScanner.findFile(projectRoot, "package.json");
+        Optional<Path> packageJsonPath = context.findFile("package.json");
         if (packageJsonPath.isPresent()) {
-            String content = FileScanner.readFileAsString(packageJsonPath.get());
+            String content = context.readFileAsString(packageJsonPath.get());
             
             if (content.contains("bcryptjs")) {
                 results.add(new DetectionResult(
@@ -265,9 +274,9 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         }
         
         // Check Python requirements
-        Optional<Path> requirementsPath = FileScanner.findFile(projectRoot, "requirements.txt");
+        Optional<Path> requirementsPath = context.findFile("requirements.txt");
         if (requirementsPath.isPresent()) {
-            String content = FileScanner.readFileAsString(requirementsPath.get());
+            String content = context.readFileAsString(requirementsPath.get());
             
             if (content.contains("bcrypt")) {
                 results.add(new DetectionResult(
@@ -293,13 +302,13 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         return results;
     }
     
-    private List<DetectionResult> detectCORS(Path projectRoot) throws IOException {
+    private List<DetectionResult> detectCORS(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
         // Check for CORS config files
-        Optional<Path> corsConfigPath = FileScanner.findFile(projectRoot, "CorsConfig.java");
+        Optional<Path> corsConfigPath = context.findFile("CorsConfig.java");
         if (corsConfigPath.isPresent()) {
-            String content = FileScanner.readFileAsString(corsConfigPath.get());
+            String content = context.readFileAsString(corsConfigPath.get());
             results.add(new DetectionResult(
                 "CORS Configuration",
                 "Security",
@@ -310,9 +319,9 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         }
         
         // Check Maven for CORS
-        Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+        Optional<Path> pomPath = context.findFile("pom.xml");
         if (pomPath.isPresent()) {
-            String content = FileScanner.readFileAsString(pomPath.get());
+            String content = context.readFileAsString(pomPath.get());
             if (content.contains("cors")) {
                 results.add(new DetectionResult(
                     "CORS Support",
@@ -325,9 +334,9 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         }
         
         // Check npm for helmet (security headers)
-        Optional<Path> packageJsonPath = FileScanner.findFile(projectRoot, "package.json");
+        Optional<Path> packageJsonPath = context.findFile("package.json");
         if (packageJsonPath.isPresent()) {
-            String content = FileScanner.readFileAsString(packageJsonPath.get());
+            String content = context.readFileAsString(packageJsonPath.get());
             if (content.contains("helmet")) {
                 results.add(new DetectionResult(
                     "Helmet.js (Security Headers)",
@@ -352,11 +361,11 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         return results;
     }
     
-    private List<DetectionResult> detectSecurityConfigs(Path projectRoot) throws IOException {
+    private List<DetectionResult> detectSecurityConfigs(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
         // Check for environment file (.env)
-        Optional<Path> envPath = FileScanner.findFile(projectRoot, ".env");
+        Optional<Path> envPath = context.findFile(".env");
         if (envPath.isPresent()) {
             results.add(new DetectionResult(
                 "Environment-based Secrets",
@@ -368,9 +377,9 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         }
         
         // Check application properties
-        Optional<Path> appPropsPath = FileScanner.findFile(projectRoot, "application.properties");
+        Optional<Path> appPropsPath = context.findFile("application.properties");
         if (appPropsPath.isPresent()) {
-            String content = FileScanner.readFileAsString(appPropsPath.get());
+            String content = context.readFileAsString(appPropsPath.get());
             if (content.contains("security") || content.contains("secret") || content.contains("password")) {
                 results.add(new DetectionResult(
                     "Security Configuration",
@@ -383,7 +392,7 @@ public class SecurityAnalyzer implements IProjectAnalyzer {
         }
         
         // Check for KeyStore usage
-        Optional<Path> keystorePath = FileScanner.findFile(projectRoot, "keystore.jks");
+        Optional<Path> keystorePath = context.findFile("keystore.jks");
         if (keystorePath.isPresent()) {
             results.add(new DetectionResult(
                 "KeyStore (SSL/TLS)",

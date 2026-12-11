@@ -1,6 +1,8 @@
 package io.explainit.analyzer;
 
 import io.explainit.dto.*;
+import io.explainit.util.ProjectAnalysisContext;
+import java.io.IOException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -20,7 +22,7 @@ public class ProjectAnalysisOrchestrator {
         this(defaultAnalyzers());
     }
 
-    ProjectAnalysisOrchestrator(List<IProjectAnalyzer> analyzers) {
+    public ProjectAnalysisOrchestrator(List<IProjectAnalyzer> analyzers) {
         Objects.requireNonNull(analyzers, "analyzers must not be null");
 
         List<IProjectAnalyzer> configuredAnalyzers = new ArrayList<>(analyzers);
@@ -36,7 +38,7 @@ public class ProjectAnalysisOrchestrator {
         this.analyzers = Collections.unmodifiableList(configuredAnalyzers);
     }
 
-    static List<IProjectAnalyzer> defaultAnalyzers() {
+    public static List<IProjectAnalyzer> defaultAnalyzers() {
         return Arrays.asList(
             new LanguageAnalyzer(),
             new FrameworkAnalyzer(),
@@ -60,13 +62,28 @@ public class ProjectAnalysisOrchestrator {
     public ProjectMetadata analyzeProject(Path projectRoot) {
         Objects.requireNonNull(projectRoot, "projectRoot must not be null");
 
+        final ProjectAnalysisContext context;
+        try {
+            context = ProjectAnalysisContext.scan(projectRoot);
+        } catch (IOException e) {
+            throw new IllegalStateException("Project filesystem could not be scanned.", e);
+        }
+
+        return analyzeProject(context);
+    }
+
+    public ProjectMetadata analyzeProject(ProjectAnalysisContext context) {
+        Objects.requireNonNull(context, "context must not be null");
+
         ProjectMetadata metadata = new ProjectMetadata();
-        Path projectName = projectRoot.getFileName();
-        metadata.setProjectRootName(projectName == null ? projectRoot.toString() : projectName.toString());
+        Path projectName = context.getProjectRoot().getFileName();
+        metadata.setProjectRootName(
+            projectName == null ? "project" : projectName.toString()
+        );
 
         for (IProjectAnalyzer analyzer : analyzers) {
             try {
-                AnalysisResult result = analyzer.analyze(projectRoot);
+                AnalysisResult result = analyzer.analyze(context);
                 if (result == null) {
                     throw new IllegalStateException("Analyzer returned no result");
                 }
@@ -80,7 +97,7 @@ public class ProjectAnalysisOrchestrator {
                 logger.error(
                     "Analyzer {} failed while analyzing project {}",
                     analyzer.getClass().getSimpleName(),
-                    projectRoot,
+                    metadata.getProjectRootName(),
                     e
                 );
                 throw new IllegalStateException(
@@ -91,7 +108,74 @@ public class ProjectAnalysisOrchestrator {
         }
 
         generateSummary(metadata);
+        if (context.getScanResult().isPartial()) {
+            throw new IllegalStateException("Project analysis was incomplete because filesystem issues occurred.");
+        }
         return metadata;
+    }
+
+    /**
+     * Analyze a pre-scanned scope while preserving usable metadata from partial
+     * traversal or analyzer failures. This is for scan orchestration only; the
+     * existing analyzeProject methods retain their strict single-project behavior.
+     */
+    public ProjectAnalysisOutcome analyzeProjectAllowingPartial(
+        ProjectAnalysisContext context
+    ) {
+        Objects.requireNonNull(context, "context must not be null");
+
+        ProjectMetadata metadata = new ProjectMetadata();
+        Path projectName = context.getProjectRoot().getFileName();
+        metadata.setProjectRootName(
+            projectName == null ? "project" : projectName.toString()
+        );
+
+        List<ProjectAnalysisFailure> failures = new ArrayList<>();
+        int successfulAnalyzers = 0;
+        for (IProjectAnalyzer analyzer : analyzers) {
+            try {
+                AnalysisResult result = analyzer.analyze(context);
+                if (result == null) {
+                    throw new IllegalStateException("Analyzer returned no result");
+                }
+                if (!result.isSuccess()) {
+                    throw new IllegalStateException(
+                        result.getMessage() == null
+                            ? "Analyzer reported failure"
+                            : result.getMessage()
+                    );
+                }
+                aggregateResult(metadata, result);
+                successfulAnalyzers++;
+            } catch (Exception e) {
+                String analyzerName = analyzer.getClass().getSimpleName();
+                logger.error(
+                    "Analyzer {} failed while analyzing project {}",
+                    analyzerName,
+                    metadata.getProjectRootName(),
+                    e
+                );
+                failures.add(new ProjectAnalysisFailure(
+                    analyzerName,
+                    "Analyzer " + analyzerName + " failed while analyzing project."
+                ));
+            }
+        }
+
+        if (successfulAnalyzers == 0) {
+            return new ProjectAnalysisOutcome(
+                ProjectAnalysisStatus.FAILED,
+                null,
+                failures
+            );
+        }
+
+        generateSummary(metadata);
+        ProjectAnalysisStatus status = context.getScanResult().isPartial()
+            || !failures.isEmpty()
+                ? ProjectAnalysisStatus.PARTIAL
+                : ProjectAnalysisStatus.COMPLETE;
+        return new ProjectAnalysisOutcome(status, metadata, failures);
     }
 
     private void aggregateResult(ProjectMetadata metadata, AnalysisResult result) {

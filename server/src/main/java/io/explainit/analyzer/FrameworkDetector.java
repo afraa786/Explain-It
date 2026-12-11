@@ -2,7 +2,7 @@ package io.explainit.analyzer;
 
 import io.explainit.dto.DetectionResult;
 import io.explainit.dto.FrameworkDetectionResult;
-import io.explainit.util.FileScanner;
+import io.explainit.util.ProjectAnalysisContext;
 import io.explainit.util.PomParser;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -153,27 +153,31 @@ public class FrameworkDetector {
      * @throws IOException If an I/O error occurs
      */
     public static FrameworkDetectionResult detect(Path projectRoot) throws IOException {
+        return detect(ProjectAnalysisContext.scan(projectRoot));
+    }
+
+    public static FrameworkDetectionResult detect(ProjectAnalysisContext context) {
         // Detect languages with weights
-        String primaryLanguage = detectPrimaryLanguage(projectRoot);
-        String languageVersion = detectLanguageVersion(projectRoot, primaryLanguage);
-        List<String> allLanguages = detectAllLanguages(projectRoot);
+        String primaryLanguage = detectPrimaryLanguage(context);
+        String languageVersion = detectLanguageVersion(context, primaryLanguage);
+        List<String> allLanguages = detectAllLanguages(context);
         
         // Detect frameworks based on primary language
-        List<DetectionResult> frameworks = detectFrameworksByLanguage(projectRoot, primaryLanguage);
+        List<DetectionResult> frameworks = detectFrameworksByLanguage(context, primaryLanguage);
         
         // Detect build system
-        DetectionResult buildSystem = detectBuildSystem(projectRoot, primaryLanguage);
+        DetectionResult buildSystem = detectBuildSystem(context, primaryLanguage);
         
         return new FrameworkDetectionResult(primaryLanguage, languageVersion, frameworks, buildSystem, allLanguages);
     }
     
-    private static String detectPrimaryLanguage(Path projectRoot) throws IOException {
+    private static String detectPrimaryLanguage(ProjectAnalysisContext context) {
         Map<String, Integer> scores = new HashMap<>();
         
-        scores.put("Java", scoreLanguage(projectRoot, JAVA_FILE_WEIGHTS));
-        scores.put("Python", scoreLanguage(projectRoot, PYTHON_FILE_WEIGHTS));
-        scores.put("TypeScript", scoreLanguage(projectRoot, TYPESCRIPT_FILE_WEIGHTS));
-        scores.put("JavaScript", scoreLanguage(projectRoot, JAVASCRIPT_FILE_WEIGHTS));
+        scores.put("Java", scoreLanguage(context, JAVA_FILE_WEIGHTS));
+        scores.put("Python", scoreLanguage(context, PYTHON_FILE_WEIGHTS));
+        scores.put("TypeScript", scoreLanguage(context, TYPESCRIPT_FILE_WEIGHTS));
+        scores.put("JavaScript", scoreLanguage(context, JAVASCRIPT_FILE_WEIGHTS));
         
         return scores.entrySet().stream()
             .max(Map.Entry.comparingByValue())
@@ -181,9 +185,9 @@ public class FrameworkDetector {
             .orElse("Unknown");
     }
     
-    private static int scoreLanguage(Path projectRoot, Map<String, Integer> weights) throws IOException {
+    private static int scoreLanguage(ProjectAnalysisContext context, Map<String, Integer> weights) {
         int score = 0;
-        Set<String> extensions = FileScanner.getAllFileExtensions(projectRoot);
+        Set<String> extensions = context.getAllFileExtensions();
         
         for (Map.Entry<String, Integer> entry : weights.entrySet()) {
             if (extensions.contains(entry.getKey())) {
@@ -201,25 +205,25 @@ public class FrameworkDetector {
         return score;
     }
     
-    private static String detectLanguageVersion(Path projectRoot, String primaryLanguage) throws IOException {
+    private static String detectLanguageVersion(ProjectAnalysisContext context, String primaryLanguage) {
         switch (primaryLanguage) {
             case "Java":
-                return detectJavaVersion(projectRoot);
+                return detectJavaVersion(context);
             case "Python":
-                return detectPythonVersion(projectRoot);
+                return detectPythonVersion(context);
             case "JavaScript":
             case "TypeScript":
-                return detectNodeVersion(projectRoot);
+                return detectNodeVersion(context);
             default:
                 return "Unknown";
         }
     }
     
-    private static String detectJavaVersion(Path projectRoot) throws IOException {
+    private static String detectJavaVersion(ProjectAnalysisContext context) {
         // Check pom.xml
-        Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+        Optional<Path> pomPath = context.findFile("pom.xml");
         if (pomPath.isPresent()) {
-            String pomContent = FileScanner.readFileAsString(pomPath.get());
+            String pomContent = context.readFileAsString(pomPath.get());
             Pattern versionPattern = Pattern.compile("<java\\.version>([^<]+)</java\\.version>");
             var matcher = versionPattern.matcher(pomContent);
             if (matcher.find()) {
@@ -228,9 +232,9 @@ public class FrameworkDetector {
         }
         
         // Check gradle
-        Optional<Path> gradlePath = FileScanner.findFile(projectRoot, "build.gradle");
+        Optional<Path> gradlePath = context.findFile("build.gradle");
         if (gradlePath.isPresent()) {
-            String gradleContent = FileScanner.readFileAsString(gradlePath.get());
+            String gradleContent = context.readFileAsString(gradlePath.get());
             Pattern versionPattern = Pattern.compile("sourceCompatibility = '([^']+)'|sourceCompatibility = \"([^\"]+)\"");
             var matcher = versionPattern.matcher(gradleContent);
             if (matcher.find()) {
@@ -241,11 +245,11 @@ public class FrameworkDetector {
         return "Unknown";
     }
     
-    private static String detectPythonVersion(Path projectRoot) throws IOException {
+    private static String detectPythonVersion(ProjectAnalysisContext context) {
         // Check pyproject.toml
-        Optional<Path> pyprojectPath = FileScanner.findFile(projectRoot, "pyproject.toml");
+        Optional<Path> pyprojectPath = context.findFile("pyproject.toml");
         if (pyprojectPath.isPresent()) {
-            String content = FileScanner.readFileAsString(pyprojectPath.get());
+            String content = context.readFileAsString(pyprojectPath.get());
             Pattern versionPattern = Pattern.compile("python\\s*=\\s*\"([^\"]+)\"");
             var matcher = versionPattern.matcher(content);
             if (matcher.find()) {
@@ -254,19 +258,19 @@ public class FrameworkDetector {
         }
         
         // Check .python-version file
-        Optional<Path> pythonVersionPath = FileScanner.findFile(projectRoot, ".python-version");
+        Optional<Path> pythonVersionPath = context.findFile(".python-version");
         if (pythonVersionPath.isPresent()) {
-            String version = FileScanner.readFileAsString(pythonVersionPath.get()).trim();
+            String version = context.readFileAsString(pythonVersionPath.get()).trim();
             return version.split("\n")[0]; // First line
         }
         
         return "Unknown";
     }
     
-    private static String detectNodeVersion(Path projectRoot) throws IOException {
-        Optional<Path> packageJsonPath = FileScanner.findFile(projectRoot, "package.json");
+    private static String detectNodeVersion(ProjectAnalysisContext context) {
+        Optional<Path> packageJsonPath = context.findFile("package.json");
         if (packageJsonPath.isPresent()) {
-            String content = FileScanner.readFileAsString(packageJsonPath.get());
+            String content = context.readFileAsString(packageJsonPath.get());
             Pattern versionPattern = Pattern.compile("\"engines\"\\s*:\\s*\\{\\s*\"node\"\\s*:\\s*\"([^\"]+)\"");
             var matcher = versionPattern.matcher(content);
             if (matcher.find()) {
@@ -275,17 +279,17 @@ public class FrameworkDetector {
         }
         
         // Check .nvmrc file
-        Optional<Path> nvmrcPath = FileScanner.findFile(projectRoot, ".nvmrc");
+        Optional<Path> nvmrcPath = context.findFile(".nvmrc");
         if (nvmrcPath.isPresent()) {
-            String version = FileScanner.readFileAsString(nvmrcPath.get()).trim();
+            String version = context.readFileAsString(nvmrcPath.get()).trim();
             return version.split("\n")[0];
         }
         
         return "Unknown";
     }
     
-    private static List<String> detectAllLanguages(Path projectRoot) throws IOException {
-        Set<String> extensions = FileScanner.getAllFileExtensions(projectRoot);
+    private static List<String> detectAllLanguages(ProjectAnalysisContext context) {
+        Set<String> extensions = context.getAllFileExtensions();
         Set<String> languages = new LinkedHashSet<>();
         
         if (extensions.contains("java")) languages.add("Java");
@@ -301,31 +305,36 @@ public class FrameworkDetector {
         return new ArrayList<>(languages);
     }
     
-    private static List<DetectionResult> detectFrameworksByLanguage(Path projectRoot, String primaryLanguage) throws IOException {
+    private static List<DetectionResult> detectFrameworksByLanguage(
+        ProjectAnalysisContext context,
+        String primaryLanguage
+    ) {
         List<DetectionResult> results = new ArrayList<>();
         
         switch (primaryLanguage) {
             case "Java":
-                results.addAll(detectJavaFrameworks(projectRoot));
+                results.addAll(detectJavaFrameworks(context));
                 break;
             case "Python":
-                results.addAll(detectPythonFrameworks(projectRoot));
+                results.addAll(detectPythonFrameworks(context));
                 break;
             case "JavaScript":
             case "TypeScript":
-                results.addAll(detectNodeFrameworks(projectRoot));
+                results.addAll(detectNodeFrameworks(context));
                 break;
         }
         
         return results;
     }
     
-    private static List<DetectionResult> detectJavaFrameworks(Path projectRoot) throws IOException {
+    private static List<DetectionResult> detectJavaFrameworks(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
-        Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+        Optional<Path> pomPath = context.findFile("pom.xml");
         if (pomPath.isPresent()) {
-            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(pomPath.get());
+            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(
+                context.readFileAsString(pomPath.get())
+            );
             
             for (FrameworkSignature sig : JAVA_FRAMEWORKS.values()) {
                 for (PomParser.Dependency dep : deps) {
@@ -346,9 +355,9 @@ public class FrameworkDetector {
             }
         }
         
-        Optional<Path> gradlePath = FileScanner.findFile(projectRoot, "build.gradle");
+        Optional<Path> gradlePath = context.findFile("build.gradle");
         if (gradlePath.isPresent()) {
-            String gradleContent = FileScanner.readFileAsString(gradlePath.get());
+            String gradleContent = context.readFileAsString(gradlePath.get());
             
             for (String key : JAVA_FRAMEWORKS.keySet()) {
                 if (gradleContent.contains(key)) {
@@ -367,12 +376,12 @@ public class FrameworkDetector {
         return results;
     }
     
-    private static List<DetectionResult> detectPythonFrameworks(Path projectRoot) throws IOException {
+    private static List<DetectionResult> detectPythonFrameworks(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
-        Optional<Path> requirementsPath = FileScanner.findFile(projectRoot, "requirements.txt");
+        Optional<Path> requirementsPath = context.findFile("requirements.txt");
         if (requirementsPath.isPresent()) {
-            String content = FileScanner.readFileAsString(requirementsPath.get());
+            String content = context.readFileAsString(requirementsPath.get());
             
             for (String key : PYTHON_FRAMEWORKS.keySet()) {
                 if (content.contains(key)) {
@@ -389,7 +398,7 @@ public class FrameworkDetector {
         }
         
         // Check for common Python framework files
-        Optional<Path> managePyPath = FileScanner.findFile(projectRoot, "manage.py");
+        Optional<Path> managePyPath = context.findFile("manage.py");
         if (managePyPath.isPresent()) {
             results.add(new DetectionResult(
                 "Django",
@@ -400,7 +409,7 @@ public class FrameworkDetector {
             ));
         }
         
-        Optional<Path> appPyPath = FileScanner.findFile(projectRoot, "app.py");
+        Optional<Path> appPyPath = context.findFile("app.py");
         if (appPyPath.isPresent()) {
             results.add(new DetectionResult(
                 "Flask",
@@ -414,12 +423,12 @@ public class FrameworkDetector {
         return results;
     }
     
-    private static List<DetectionResult> detectNodeFrameworks(Path projectRoot) throws IOException {
+    private static List<DetectionResult> detectNodeFrameworks(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
-        Optional<Path> packageJsonPath = FileScanner.findFile(projectRoot, "package.json");
+        Optional<Path> packageJsonPath = context.findFile("package.json");
         if (packageJsonPath.isPresent()) {
-            String content = FileScanner.readFileAsString(packageJsonPath.get());
+            String content = context.readFileAsString(packageJsonPath.get());
             
             for (String key : NODE_FRAMEWORKS.keySet()) {
                 if (content.contains(key)) {
@@ -438,10 +447,10 @@ public class FrameworkDetector {
         return results;
     }
     
-    private static DetectionResult detectBuildSystem(Path projectRoot, String primaryLanguage) throws IOException {
+    private static DetectionResult detectBuildSystem(ProjectAnalysisContext context, String primaryLanguage) {
         switch (primaryLanguage) {
             case "Java":
-                if (FileScanner.fileExists(projectRoot, "pom.xml")) {
+                if (context.fileExists("pom.xml")) {
                     return new DetectionResult(
                         "Maven",
                         "Build System",
@@ -450,7 +459,7 @@ public class FrameworkDetector {
                         Arrays.asList("File: pom.xml")
                     );
                 }
-                if (FileScanner.fileExists(projectRoot, "build.gradle")) {
+                if (context.fileExists("build.gradle")) {
                     return new DetectionResult(
                         "Gradle",
                         "Build System",
@@ -462,7 +471,7 @@ public class FrameworkDetector {
                 break;
                 
             case "Python":
-                if (FileScanner.fileExists(projectRoot, "pyproject.toml")) {
+                if (context.fileExists("pyproject.toml")) {
                     return new DetectionResult(
                         "Poetry/Pip",
                         "Build System",
@@ -471,7 +480,7 @@ public class FrameworkDetector {
                         Arrays.asList("File: pyproject.toml")
                     );
                 }
-                if (FileScanner.fileExists(projectRoot, "requirements.txt")) {
+                if (context.fileExists("requirements.txt")) {
                     return new DetectionResult(
                         "Pip",
                         "Build System",
@@ -484,7 +493,7 @@ public class FrameworkDetector {
                 
             case "JavaScript":
             case "TypeScript":
-                if (FileScanner.fileExists(projectRoot, "package.json")) {
+                if (context.fileExists("package.json")) {
                     return new DetectionResult(
                         "NPM",
                         "Build System",

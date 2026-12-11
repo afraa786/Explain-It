@@ -2,7 +2,7 @@ package io.explainit.analyzer;
 
 import io.explainit.dto.ProjectStructureAnalysisResult;
 import io.explainit.dto.ProjectStructure;
-import io.explainit.util.FileScanner;
+import io.explainit.util.ProjectAnalysisContext;
 import java.nio.file.Path;
 
 /**
@@ -12,15 +12,21 @@ public class ProjectStructureAnalyzer implements IProjectAnalyzer {
     
     @Override
     public ProjectStructureAnalysisResult analyze(Path projectRoot) throws Exception {
+        return analyze(ProjectAnalysisContext.scan(projectRoot));
+    }
+
+    @Override
+    public ProjectStructureAnalysisResult analyze(ProjectAnalysisContext context) {
         ProjectStructureAnalysisResult result = new ProjectStructureAnalysisResult();
         
         ProjectStructure structure = new ProjectStructure();
+        Path projectRoot = context.getProjectRoot();
         
         // Detect standard source directory
         String sourceDir = "src/main/java";
-        if (projectRoot.resolve(sourceDir).toFile().exists()) {
+        if (context.directoryExists(sourceDir)) {
             structure.setSourceDirectory(sourceDir);
-        } else if (projectRoot.resolve("src").toFile().exists()) {
+        } else if (context.directoryExists("src")) {
             structure.setSourceDirectory("src");
         } else {
             structure.setSourceDirectory("unknown");
@@ -28,7 +34,7 @@ public class ProjectStructureAnalyzer implements IProjectAnalyzer {
         
         // Detect resources directory
         String resourcesDir = "src/main/resources";
-        if (projectRoot.resolve(resourcesDir).toFile().exists()) {
+        if (context.directoryExists(resourcesDir)) {
             structure.setResourcesDirectory(resourcesDir);
         } else {
             structure.setResourcesDirectory("unknown");
@@ -36,27 +42,27 @@ public class ProjectStructureAnalyzer implements IProjectAnalyzer {
         
         // Detect test directory
         String testDir = "src/test/java";
-        if (projectRoot.resolve(testDir).toFile().exists()) {
+        if (context.directoryExists(testDir)) {
             structure.setTestDirectory(testDir);
-        } else if (projectRoot.resolve("test").toFile().exists()) {
+        } else if (context.directoryExists("test")) {
             structure.setTestDirectory("test");
         } else {
             structure.setTestDirectory("unknown");
         }
         
         // Count files and calculate metrics
-        long javaClassCount = FileScanner.countFilesByExtension(projectRoot, "java");
+        long javaClassCount = context.countFilesByExtension("java");
         structure.setCurrentClasses((int) javaClassCount);
         
         // Calculate total files, size, and directory count
-        long totalFiles = FileScanner.countAllFiles(projectRoot);
+        long totalFiles = context.countAllFiles();
         structure.setFileCount((int) totalFiles);
         
-        long totalSizeBytes = FileScanner.calculateTotalSize(projectRoot);
+        long totalSizeBytes = context.getScanResult().getTotalSizeBytes();
         double totalSizeMB = totalSizeBytes / (1024.0 * 1024.0);
         structure.setTotalSizeMB(Math.round(totalSizeMB * 100.0) / 100.0);
         
-        long directoryCount = FileScanner.countDirectories(projectRoot);
+        long directoryCount = context.countDirectories();
         structure.setDirectories((int) directoryCount);
         
         structure.setRootPath(projectRoot.toString());

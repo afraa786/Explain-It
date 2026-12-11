@@ -2,6 +2,8 @@ package io.explainit.analyzer;
 
 import io.explainit.dto.ProjectMetadata;
 import io.explainit.dto.AnalysisResult;
+import io.explainit.util.ProjectAnalysisContext;
+import io.explainit.util.FileTraversalPolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.ArgumentCaptor;
@@ -13,6 +15,7 @@ import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -53,11 +56,19 @@ class ProjectAnalysisOrchestratorTest {
         ProjectAnalysisOrchestrator orchestrator = new ProjectAnalysisOrchestrator(analyzers);
         ProjectMetadata metadata = orchestrator.analyzeProject(projectRoot);
 
+        ProjectAnalysisContext sharedContext = null;
         for (IProjectAnalyzer analyzer : analyzers) {
-            ArgumentCaptor<Path> projectPath = ArgumentCaptor.forClass(Path.class);
-            verify(analyzer, times(1)).analyze(projectPath.capture());
-            assertSame(projectRoot, projectPath.getValue());
+            ArgumentCaptor<ProjectAnalysisContext> analysisContext =
+                ArgumentCaptor.forClass(ProjectAnalysisContext.class);
+            verify(analyzer, times(1)).analyze(analysisContext.capture());
+            if (sharedContext == null) {
+                sharedContext = analysisContext.getValue();
+            } else {
+                assertSame(sharedContext, analysisContext.getValue());
+            }
         }
+        assertNotNull(sharedContext);
+        assertEquals(projectRoot.toRealPath(), sharedContext.getProjectRoot());
         assertEquals(List.of("Java"), metadata.getLanguages());
         assertEquals("Java", metadata.getPrimaryLanguage());
         assertEquals("17", metadata.getLanguageVersion());
@@ -108,8 +119,12 @@ class ProjectAnalysisOrchestratorTest {
     @Test
     void analyzeProject_throwsWhenAnAnalyzerFails() throws Exception {
         IOException failure = new IOException("fixture analyzer failure");
-        IProjectAnalyzer failingAnalyzer = mock(IProjectAnalyzer.class);
-        when(failingAnalyzer.analyze(projectRoot)).thenThrow(failure);
+        AtomicInteger executions = new AtomicInteger();
+        IProjectAnalyzer failingAnalyzer = projectPath -> {
+            assertEquals(projectRoot.toRealPath(), projectPath);
+            executions.incrementAndGet();
+            throw failure;
+        };
         ProjectAnalysisOrchestrator orchestrator =
             new ProjectAnalysisOrchestrator(List.of(failingAnalyzer));
 
@@ -120,7 +135,27 @@ class ProjectAnalysisOrchestratorTest {
 
         assertTrue(thrown.getMessage().contains("failed in analyzer"));
         assertSame(failure, thrown.getCause());
-        verify(failingAnalyzer, times(1)).analyze(projectRoot);
+        assertEquals(1, executions.get());
+    }
+
+    @Test
+    void analyzeProject_keepsStrictPartialTraversalBehavior() throws Exception {
+        Files.createDirectories(projectRoot.resolve("src"));
+        Files.writeString(projectRoot.resolve("pom.xml"), "<project/>");
+        Files.writeString(projectRoot.resolve("src/Main.java"), "class Main {}");
+
+        ProjectAnalysisContext context = ProjectAnalysisContext.scan(
+            projectRoot,
+            FileTraversalPolicy.builder().maxDepth(0).build(),
+            List.of()
+        );
+        assertTrue(context.getScanResult().isPartial());
+
+        ProjectAnalysisOrchestrator orchestrator = new ProjectAnalysisOrchestrator();
+        assertThrows(
+            IllegalStateException.class,
+            () -> orchestrator.analyzeProject(context)
+        );
     }
 
     @Test

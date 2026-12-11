@@ -3,9 +3,8 @@ package io.explainit.analyzer;
 import io.explainit.dto.AnalysisResult;
 import io.explainit.dto.DataLayerAnalysisResult;
 import io.explainit.dto.DetectionResult;
-import io.explainit.util.FileScanner;
 import io.explainit.util.PomParser;
-import java.io.IOException;
+import io.explainit.util.ProjectAnalysisContext;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -58,23 +57,28 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
     
     @Override
     public AnalysisResult analyze(Path projectRoot) throws Exception {
+        return analyze(ProjectAnalysisContext.scan(projectRoot));
+    }
+
+    @Override
+    public AnalysisResult analyze(ProjectAnalysisContext context) {
         DataLayerAnalysisResult result = new DataLayerAnalysisResult();
         List<DetectionResult> detections = new ArrayList<>();
         
         // Detect databases
-        detections.addAll(detectDatabases(projectRoot));
+        detections.addAll(detectDatabases(context));
         
         // Detect ORMs
-        detections.addAll(detectORMs(projectRoot));
+        detections.addAll(detectORMs(context));
         
         // Detect connection pooling
-        detections.addAll(detectConnectionPooling(projectRoot));
+        detections.addAll(detectConnectionPooling(context));
         
         // Detect migrations
-        detections.addAll(detectMigrations(projectRoot));
+        detections.addAll(detectMigrations(context));
         
         // Check application properties
-        detections.addAll(detectFromConfig(projectRoot));
+        detections.addAll(detectFromConfig(context));
         
         // Set primary database and ORM
         for (DetectionResult d : detections) {
@@ -108,55 +112,47 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         result.setMigrationToolsDetected(migrations);
         
         // Detect entity and repository counts (simplified)
-        result.setEntityCount(countEntities(projectRoot));
-        result.setRepositoryCount(countRepositories(projectRoot));
+        result.setEntityCount(countEntities(context));
+        result.setRepositoryCount(countRepositories(context));
         
         result.setDetections(detections);
         result.setSuccess(true);
         return result;
     }
     
-    private int countEntities(Path projectRoot) throws Exception {
-        try {
-            // Look for @Entity annotated classes in Java
-            List<Path> javaFiles = FileScanner.findFilesByExtension(projectRoot, "java");
-            int count = 0;
-            for (Path file : javaFiles) {
-                String content = FileScanner.readFileAsString(file);
-                if (content.contains("@Entity") || content.contains("@Document")) {
-                    count++;
-                }
+    private int countEntities(ProjectAnalysisContext context) {
+        List<Path> javaFiles = context.findFilesByExtension("java");
+        int count = 0;
+        for (Path file : javaFiles) {
+            String content = context.readFileAsString(file);
+            if (content.contains("@Entity") || content.contains("@Document")) {
+                count++;
             }
-            return count;
-        } catch (Exception e) {
-            return 0;
         }
+        return count;
     }
     
-    private int countRepositories(Path projectRoot) throws Exception {
-        try {
-            // Look for @Repository annotated classes or interface extending Repository
-            List<Path> javaFiles = FileScanner.findFilesByExtension(projectRoot, "java");
-            int count = 0;
-            for (Path file : javaFiles) {
-                String content = FileScanner.readFileAsString(file);
-                if (content.contains("@Repository") || content.contains("extends Repository")) {
-                    count++;
-                }
+    private int countRepositories(ProjectAnalysisContext context) {
+        List<Path> javaFiles = context.findFilesByExtension("java");
+        int count = 0;
+        for (Path file : javaFiles) {
+            String content = context.readFileAsString(file);
+            if (content.contains("@Repository") || content.contains("extends Repository")) {
+                count++;
             }
-            return count;
-        } catch (Exception e) {
-            return 0;
         }
+        return count;
     }
     
-    private List<DetectionResult> detectDatabases(Path projectRoot) throws IOException {
+    private List<DetectionResult> detectDatabases(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
         // Check Maven dependencies
-        Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+        Optional<Path> pomPath = context.findFile("pom.xml");
         if (pomPath.isPresent()) {
-            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(pomPath.get());
+            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(
+                context.readFileAsString(pomPath.get())
+            );
             for (PomParser.Dependency dep : deps) {
                 for (Map.Entry<String, DatabaseSignature> entry : DATABASES.entrySet()) {
                     for (String keyword : entry.getValue().keywords) {
@@ -177,9 +173,9 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check npm dependencies
-        Optional<Path> packageJsonPath = FileScanner.findFile(projectRoot, "package.json");
+        Optional<Path> packageJsonPath = context.findFile("package.json");
         if (packageJsonPath.isPresent()) {
-            String content = FileScanner.readFileAsString(packageJsonPath.get());
+            String content = context.readFileAsString(packageJsonPath.get());
             for (String key : DATABASES.keySet()) {
                 if (content.contains("\"" + key)) {
                     DatabaseSignature sig = DATABASES.get(key);
@@ -195,9 +191,9 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check Python requirements
-        Optional<Path> requirementsPath = FileScanner.findFile(projectRoot, "requirements.txt");
+        Optional<Path> requirementsPath = context.findFile("requirements.txt");
         if (requirementsPath.isPresent()) {
-            String content = FileScanner.readFileAsString(requirementsPath.get());
+            String content = context.readFileAsString(requirementsPath.get());
             for (String key : DATABASES.keySet()) {
                 if (content.contains(key)) {
                     DatabaseSignature sig = DATABASES.get(key);
@@ -213,22 +209,16 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check config files
-        Optional<Path> appPropsPath = FileScanner.findFile(projectRoot, "application.properties");
+        Optional<Path> appPropsPath = context.findFile("application.properties");
         if (appPropsPath.isPresent()) {
-            String content = FileScanner.readFileAsString(appPropsPath.get());
+            String content = context.readFileAsString(appPropsPath.get());
             results.addAll(detectDatabaseFromConfig(content, "application.properties"));
         }
         
-        Optional<Path> appYmlPath = FileScanner.findFile(projectRoot, "application.yml");
+        Optional<Path> appYmlPath = context.findFile("application.yml");
         if (appYmlPath.isPresent()) {
-            String content = FileScanner.readFileAsString(appYmlPath.get());
+            String content = context.readFileAsString(appYmlPath.get());
             results.addAll(detectDatabaseFromConfig(content, "application.yml"));
-        }
-        
-        Optional<Path> appEnvPath = FileScanner.findFile(projectRoot, ".env");
-        if (appEnvPath.isPresent()) {
-            String content = FileScanner.readFileAsString(appEnvPath.get());
-            results.addAll(detectDatabaseFromConfig(content, ".env"));
         }
         
         return results;
@@ -255,13 +245,15 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         return results;
     }
     
-    private List<DetectionResult> detectORMs(Path projectRoot) throws IOException {
+    private List<DetectionResult> detectORMs(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
         // Check Maven for Java ORMs
-        Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+        Optional<Path> pomPath = context.findFile("pom.xml");
         if (pomPath.isPresent()) {
-            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(pomPath.get());
+            List<PomParser.Dependency> deps = PomParser.parsePomDependencies(
+                context.readFileAsString(pomPath.get())
+            );
             for (PomParser.Dependency dep : deps) {
                 for (ORMSignature orm : JAVA_ORMS.values()) {
                     for (String keyword : orm.dependencies) {
@@ -282,9 +274,9 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check npm for Node ORMs
-        Optional<Path> packageJsonPath = FileScanner.findFile(projectRoot, "package.json");
+        Optional<Path> packageJsonPath = context.findFile("package.json");
         if (packageJsonPath.isPresent()) {
-            String content = FileScanner.readFileAsString(packageJsonPath.get());
+            String content = context.readFileAsString(packageJsonPath.get());
             for (ORMSignature orm : NODE_ORMS.values()) {
                 for (String keyword : orm.dependencies) {
                     if (content.contains(keyword)) {
@@ -301,9 +293,9 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check Python requirements for ORMs
-        Optional<Path> requirementsPath = FileScanner.findFile(projectRoot, "requirements.txt");
+        Optional<Path> requirementsPath = context.findFile("requirements.txt");
         if (requirementsPath.isPresent()) {
-            String content = FileScanner.readFileAsString(requirementsPath.get());
+            String content = context.readFileAsString(requirementsPath.get());
             for (ORMSignature orm : PYTHON_ORMS.values()) {
                 for (String keyword : orm.dependencies) {
                     if (content.contains(keyword)) {
@@ -320,7 +312,7 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check for Prisma schema file
-        Optional<Path> prismaSchemaPath = FileScanner.findFile(projectRoot, "schema.prisma");
+        Optional<Path> prismaSchemaPath = context.findFile("schema.prisma");
         if (prismaSchemaPath.isPresent()) {
             results.add(new DetectionResult(
                 "Prisma",
@@ -334,13 +326,13 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         return results;
     }
     
-    private List<DetectionResult> detectConnectionPooling(Path projectRoot) throws IOException {
+    private List<DetectionResult> detectConnectionPooling(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
         // Check for HikariCP, Tomcat Connection Pool, etc.
-        Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+        Optional<Path> pomPath = context.findFile("pom.xml");
         if (pomPath.isPresent()) {
-            String content = FileScanner.readFileAsString(pomPath.get());
+            String content = context.readFileAsString(pomPath.get());
             String normalizedContent = content.toLowerCase(Locale.ROOT);
             
             if (normalizedContent.contains("hikari")) {
@@ -365,9 +357,9 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check application properties for connection pool settings
-        Optional<Path> appPropsPath = FileScanner.findFile(projectRoot, "application.properties");
+        Optional<Path> appPropsPath = context.findFile("application.properties");
         if (appPropsPath.isPresent()) {
-            String content = FileScanner.readFileAsString(appPropsPath.get());
+            String content = context.readFileAsString(appPropsPath.get());
             if (content.contains("hikari") || content.contains("pool")) {
                 results.add(new DetectionResult(
                     "Connection Pool",
@@ -382,13 +374,13 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         return results;
     }
     
-    private List<DetectionResult> detectMigrations(Path projectRoot) throws IOException {
+    private List<DetectionResult> detectMigrations(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
         // Check for migration files and tools
-        Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+        Optional<Path> pomPath = context.findFile("pom.xml");
         if (pomPath.isPresent()) {
-            String content = FileScanner.readFileAsString(pomPath.get());
+            String content = context.readFileAsString(pomPath.get());
             
             for (Map.Entry<String, String> tool : MIGRATION_TOOLS.entrySet()) {
                 if (content.contains(tool.getKey())) {
@@ -404,7 +396,7 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check for migration directories
-        Optional<Path> migrationDir = FileScanner.findFile(projectRoot, "db");
+        Optional<Path> migrationDir = context.findDirectory("db");
         if (migrationDir.isPresent()) {
             results.add(new DetectionResult(
                 "Migrations",
@@ -416,7 +408,7 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check for Alembic (Python)
-        Optional<Path> alembicPath = FileScanner.findFile(projectRoot, "alembic.ini");
+        Optional<Path> alembicPath = context.findFile("alembic.ini");
         if (alembicPath.isPresent()) {
             results.add(new DetectionResult(
                 "Alembic",
@@ -428,7 +420,7 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check for Django migrations
-        Optional<Path> djangoMigPath = FileScanner.findFile(projectRoot, "migrations");
+        Optional<Path> djangoMigPath = context.findDirectory("migrations");
         if (djangoMigPath.isPresent()) {
             results.add(new DetectionResult(
                 "Django Migrations",
@@ -440,9 +432,9 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         }
         
         // Check package.json for migration tools
-        Optional<Path> packageJsonPath = FileScanner.findFile(projectRoot, "package.json");
+        Optional<Path> packageJsonPath = context.findFile("package.json");
         if (packageJsonPath.isPresent()) {
-            String content = FileScanner.readFileAsString(packageJsonPath.get());
+            String content = context.readFileAsString(packageJsonPath.get());
             
             for (Map.Entry<String, String> tool : MIGRATION_TOOLS.entrySet()) {
                 if (content.contains(tool.getKey())) {
@@ -460,13 +452,13 @@ public class DataLayerAnalyzer implements IProjectAnalyzer {
         return results;
     }
     
-    private List<DetectionResult> detectFromConfig(Path projectRoot) throws IOException {
+    private List<DetectionResult> detectFromConfig(ProjectAnalysisContext context) {
         List<DetectionResult> results = new ArrayList<>();
         
         // Check configuration files for datasource info
-        Optional<Path> appPropsPath = FileScanner.findFile(projectRoot, "application.properties");
+        Optional<Path> appPropsPath = context.findFile("application.properties");
         if (appPropsPath.isPresent()) {
-            String content = FileScanner.readFileAsString(appPropsPath.get());
+            String content = context.readFileAsString(appPropsPath.get());
             
             if (content.contains("spring.datasource") || content.contains("datasource")) {
                 results.add(new DetectionResult(

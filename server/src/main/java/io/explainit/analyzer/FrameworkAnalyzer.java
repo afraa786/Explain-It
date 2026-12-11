@@ -3,7 +3,7 @@ package io.explainit.analyzer;
 import io.explainit.dto.AnalysisResult;
 import io.explainit.dto.FrameworkAnalysisResult;
 import io.explainit.dto.FrameworkDetectionResult;
-import io.explainit.util.FileScanner;
+import io.explainit.util.ProjectAnalysisContext;
 import io.explainit.util.PomParser;
 import java.nio.file.Path;
 import java.util.*;
@@ -16,10 +16,15 @@ public class FrameworkAnalyzer implements IProjectAnalyzer {
     
     @Override
     public AnalysisResult analyze(Path projectRoot) throws Exception {
+        return analyze(ProjectAnalysisContext.scan(projectRoot));
+    }
+
+    @Override
+    public AnalysisResult analyze(ProjectAnalysisContext context) {
         FrameworkAnalysisResult result = new FrameworkAnalysisResult();
         
         // Run framework detection
-        FrameworkDetectionResult detection = FrameworkDetector.detect(projectRoot);
+        FrameworkDetectionResult detection = FrameworkDetector.detect(context);
         
         // Set primary language and framework
         result.setPrimaryLanguage(detection.getPrimaryLanguage());
@@ -30,7 +35,7 @@ public class FrameworkAnalyzer implements IProjectAnalyzer {
         }
         
         // Detect version based on primary language
-        result.setPrimaryFrameworkVersion(detectFrameworkVersion(projectRoot, detection.getPrimaryLanguage()));
+        result.setPrimaryFrameworkVersion(detectFrameworkVersion(context, detection.getPrimaryLanguage()));
         
         // Determine ecosystem type
         result.setEcosystemType(determineEcosystem(detection.getPrimaryLanguage()));
@@ -42,13 +47,13 @@ public class FrameworkAnalyzer implements IProjectAnalyzer {
         return result;
     }
     
-    private String detectFrameworkVersion(Path projectRoot, String language) {
+    private String detectFrameworkVersion(ProjectAnalysisContext context, String language) {
         try {
             switch(language) {
                 case "Java":
-                    Optional<Path> pomPath = FileScanner.findFile(projectRoot, "pom.xml");
+                    Optional<Path> pomPath = context.findFile("pom.xml");
                     if (pomPath.isPresent()) {
-                        return PomParser.getSpringBootVersion(pomPath.get());
+                        return PomParser.getSpringBootVersion(context.readFileAsString(pomPath.get()));
                     }
                     return "Unknown";
                 default:

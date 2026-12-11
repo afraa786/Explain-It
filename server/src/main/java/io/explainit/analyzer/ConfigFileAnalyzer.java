@@ -3,7 +3,7 @@ package io.explainit.analyzer;
 import io.explainit.dto.AnalysisResult;
 import io.explainit.dto.ConfigAnalysisResult;
 import io.explainit.dto.ConfigFile;
-import io.explainit.util.FileScanner;
+import io.explainit.util.ProjectAnalysisContext;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -34,6 +34,11 @@ public class ConfigFileAnalyzer implements IProjectAnalyzer {
     
     @Override
     public AnalysisResult analyze(Path projectRoot) throws Exception {
+        return analyze(ProjectAnalysisContext.scan(projectRoot));
+    }
+
+    @Override
+    public AnalysisResult analyze(ProjectAnalysisContext context) {
         ConfigAnalysisResult result = new ConfigAnalysisResult();
         
         List<ConfigFile> runtimeConfigs = new ArrayList<>();
@@ -43,30 +48,30 @@ public class ConfigFileAnalyzer implements IProjectAnalyzer {
         
         // Scan for configuration files
         for (String filename : RUNTIME_CONFIGS) {
-            Optional<Path> found = FileScanner.findFile(projectRoot, filename);
+            Optional<Path> found = context.findFile(filename);
             if (found.isPresent()) {
-                runtimeConfigs.add(new ConfigFile(filename, found.get().toString(), "Runtime"));
+                runtimeConfigs.add(new ConfigFile(filename, relativePath(context, found.get()), "Runtime"));
             }
         }
         
         for (String filename : SECURITY_CONFIGS) {
-            Optional<Path> found = FileScanner.findFile(projectRoot, filename);
+            Optional<Path> found = context.findFile(filename);
             if (found.isPresent() && !runtimeConfigs.stream().anyMatch(c -> c.getFilename().equals(filename))) {
-                securityConfigs.add(new ConfigFile(filename, found.get().toString(), "Security"));
+                securityConfigs.add(new ConfigFile(filename, relativePath(context, found.get()), "Security"));
             }
         }
         
         for (String filename : BUILD_CONFIGS) {
-            Optional<Path> found = FileScanner.findFile(projectRoot, filename);
+            Optional<Path> found = context.findFile(filename);
             if (found.isPresent()) {
-                buildConfigs.add(new ConfigFile(filename, found.get().toString(), "Build"));
+                buildConfigs.add(new ConfigFile(filename, relativePath(context, found.get()), "Build"));
             }
         }
         
         for (String filename : INFRA_CONFIGS) {
-            Optional<Path> found = FileScanner.findFile(projectRoot, filename);
+            Optional<Path> found = context.findFile(filename);
             if (found.isPresent()) {
-                infraConfigs.add(new ConfigFile(filename, found.get().toString(), "Infrastructure"));
+                infraConfigs.add(new ConfigFile(filename, relativePath(context, found.get()), "Infrastructure"));
             }
         }
         
@@ -94,5 +99,9 @@ public class ConfigFileAnalyzer implements IProjectAnalyzer {
         } else {
             return "LOW";
         }
+    }
+
+    private String relativePath(ProjectAnalysisContext context, Path path) {
+        return context.getFiles().relativePath(path);
     }
 }

@@ -5,6 +5,8 @@ import org.w3c.dom.Element;
 import org.w3c.dom.NodeList;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
+import org.xml.sax.InputSource;
+import java.io.StringReader;
 import java.nio.file.Path;
 import java.util.*;
 
@@ -23,10 +25,18 @@ public class PomParser {
     }
     
     public static Map<String, String> parsePomProperties(Path pomPath) {
+        try {
+            return parsePomProperties(FileScanner.readFileAsString(pomPath));
+        } catch (Exception e) {
+            return new HashMap<>();
+        }
+    }
+
+    public static Map<String, String> parsePomProperties(String pomContent) {
         Map<String, String> properties = new HashMap<>();
         try {
             DocumentBuilder db = dbFactory.newDocumentBuilder();
-            Document doc = db.parse(pomPath.toFile());
+            Document doc = db.parse(new InputSource(new StringReader(pomContent)));
             
             Element root = doc.getDocumentElement();
             
@@ -49,10 +59,18 @@ public class PomParser {
     }
     
     public static List<Dependency> parsePomDependencies(Path pomPath) {
+        try {
+            return parsePomDependencies(FileScanner.readFileAsString(pomPath));
+        } catch (Exception e) {
+            return new ArrayList<>();
+        }
+    }
+
+    public static List<Dependency> parsePomDependencies(String pomContent) {
         List<Dependency> dependencies = new ArrayList<>();
         try {
             DocumentBuilder db = dbFactory.newDocumentBuilder();
-            Document doc = db.parse(pomPath.toFile());
+            Document doc = db.parse(new InputSource(new StringReader(pomContent)));
             
             NodeList depNodes = doc.getElementsByTagName("dependency");
             for (int i = 0; i < depNodes.getLength(); i++) {
@@ -73,8 +91,16 @@ public class PomParser {
     
     public static String getSpringBootVersion(Path pomPath) {
         try {
+            return getSpringBootVersion(FileScanner.readFileAsString(pomPath));
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static String getSpringBootVersion(String pomContent) {
+        try {
             DocumentBuilder db = dbFactory.newDocumentBuilder();
-            Document doc = db.parse(pomPath.toFile());
+            Document doc = db.parse(new InputSource(new StringReader(pomContent)));
             
             NodeList parentNodes = doc.getElementsByTagName("parent");
             if (parentNodes.getLength() > 0) {

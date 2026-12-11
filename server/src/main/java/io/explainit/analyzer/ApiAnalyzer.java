@@ -3,7 +3,7 @@ package io.explainit.analyzer;
 import io.explainit.dto.AnalysisResult;
 import io.explainit.dto.ApiAnalysisResult;
 import io.explainit.dto.ApiRoute;
-import io.explainit.util.FileScanner;
+import io.explainit.util.ProjectAnalysisContext;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.regex.Pattern;
@@ -23,17 +23,22 @@ public class ApiAnalyzer implements IProjectAnalyzer {
     
     @Override
     public AnalysisResult analyze(Path projectRoot) throws Exception {
+        return analyze(ProjectAnalysisContext.scan(projectRoot));
+    }
+
+    @Override
+    public AnalysisResult analyze(ProjectAnalysisContext context) {
         ApiAnalysisResult result = new ApiAnalysisResult();
         List<ApiRoute> apiRoutes = new ArrayList<>();
         Map<String, Integer> endpointsByMethod = new HashMap<>();
         
-        List<Path> javaFiles = FileScanner.findFilesByExtension(projectRoot, "java");
+        List<Path> javaFiles = context.findFilesByExtension("java");
         int controllerCount = 0;
         int securedCount = 0;
         boolean hasHateoas = false;
         
         for (Path javaFile : javaFiles) {
-            String content = FileScanner.readFileAsString(javaFile);
+            String content = context.readFileAsString(javaFile);
             
             if (REST_CONTROLLER_PATTERN.matcher(content).find()) {
                 controllerCount++;
