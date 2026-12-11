@@ -131,16 +131,20 @@ final class LatestScanMetadata {
         private final String name;
         private final String relativePath;
         private final ProjectScanProjectStatus status;
+        private final List<TechnologyEvidence> technologyEvidence;
 
         @JsonCreator
         Project(
             @JsonProperty("name") String name,
             @JsonProperty("relativePath") String relativePath,
-            @JsonProperty("status") ProjectScanProjectStatus status
+            @JsonProperty("status") ProjectScanProjectStatus status,
+            @JsonProperty("technologyEvidence") List<TechnologyEvidence> technologyEvidence
         ) {
             this.name = Objects.requireNonNull(name, "name");
             this.relativePath = Objects.requireNonNull(relativePath, "relativePath");
             this.status = Objects.requireNonNull(status, "status");
+            this.technologyEvidence = technologyEvidence == null
+                ? null : immutableCopy(technologyEvidence);
         }
 
         public String getName() {
@@ -153,6 +157,10 @@ final class LatestScanMetadata {
 
         public ProjectScanProjectStatus getStatus() {
             return status;
+        }
+
+        public List<TechnologyEvidence> getTechnologyEvidence() {
+            return technologyEvidence;
         }
     }
 

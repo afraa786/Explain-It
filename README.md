@@ -2,6 +2,27 @@
 <img width="1024" height="412" alt="Gemini_Generated_Image_dfrm2ydfrm2ydfrm" src="https://github.com/user-attachments/assets/68d522c5-535e-46db-8f36-b0a40a6805ea" />
 # ExplainIt Architecture - Visual Overview
 
+## Terminal technology profile
+
+From `server`, build and copy runtime dependencies, then run the CLI directly
+(no global launcher is installed):
+
+```powershell
+.\mvnw.cmd clean test dependency:copy-dependencies "-DincludeScope=runtime" "-DoutputDirectory=target/dependency"
+java -cp "target/classes;target/dependency/*" io.explainit.cli.ExplainItCli scan "C:\path\to\projects"
+java -cp "target/classes;target/dependency/*" io.explainit.cli.ExplainItCli profile
+```
+
+The latest non-failed scan stores metadata under
+`%USERPROFILE%\.explainit\latest-scan.json`; `profile` reads that cache without
+rescanning. Older caches do not contain profile evidence and require a new scan.
+Partial or failed project analyses make the profile incomplete. Detections are
+heuristics, not proof of usage or proficiency: source languages are inferred
+from file extensions, while framework and data detections can be based on
+manifest text, configuration, or filenames. Dependency listings currently
+include only Maven-style coordinates retained by the existing build analyzer;
+messaging and cloud categories are not independently detected.
+
 ## System Design
 
 ```

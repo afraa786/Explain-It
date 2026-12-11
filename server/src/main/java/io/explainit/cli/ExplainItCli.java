@@ -53,6 +53,10 @@ public final class ExplainItCli implements Runnable {
             "projects",
             new ProjectsCommand(cacheService)
         );
+        commandLine.addSubcommand(
+            "profile",
+            new ProfileCommand(cacheService)
+        );
         return commandLine;
     }
 

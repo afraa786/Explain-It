@@ -121,7 +121,8 @@ final class ScanCacheService {
             projects.add(new LatestScanMetadata.Project(
                 project.getName(),
                 project.getRelativePath(),
-                project.getStatus()
+                project.getStatus(),
+                TechnologyProfile.evidenceFor(project)
             ));
         }
         return new LatestScanMetadata(
@@ -136,6 +137,9 @@ final class ScanCacheService {
     }
 
     private void validate(LatestScanMetadata metadata) throws CacheException {
+        if (metadata == null) {
+            throw new CacheException("The latest scan cache is empty or malformed.", null);
+        }
         if (metadata.getSchemaVersion() != LatestScanMetadata.SCHEMA_VERSION) {
             throw new CacheException(
                 "The latest scan cache uses an unsupported schema version.",
