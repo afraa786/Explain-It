@@ -3,7 +3,7 @@ package io.explainit.cli;
 import io.explainit.indexing.CodeIndexService;
 import io.explainit.inference.InferenceException;
 import io.explainit.inference.LocalInferenceConfiguration;
-import io.explainit.inference.OllamaClient;
+import io.explainit.inference.InferenceProviders;
 import io.explainit.qa.GroundedAnswerService;
 import io.explainit.qa.HybridEvidenceRetriever;
 import io.explainit.qa.IndexUnavailableException;
@@ -19,7 +19,7 @@ import picocli.CommandLine.Parameters;
 import picocli.CommandLine.Spec;
 
 @Command(name = "ask", mixinStandardHelpOptions = true,
-    description = "Answer a question using the current project's local index and model.")
+    description = "Answer a question using the current project's local index and configured model.")
 public final class AskCommand implements Callable<Integer> {
     @Parameters(index = "0", paramLabel = "QUESTION", description = "Question about the indexed project.")
     private String question;
@@ -35,7 +35,7 @@ public final class AskCommand implements Callable<Integer> {
     public AskCommand() {
         this(() -> new GroundedAnswerService(
             HybridEvidenceRetriever.create(new CodeIndexService()),
-            new OllamaClient(),
+            InferenceProviders.chat(),
             () -> LocalInferenceConfiguration.fromEnvironment().model()));
     }
 
@@ -64,12 +64,12 @@ public final class AskCommand implements Callable<Integer> {
             err.println("Run explainit index <project-directory> on this project, then try again.");
             return 1;
         } catch (InferenceException e) {
-            err.println("ERROR: Local inference failed: " + e.getMessage());
-            err.println("Run explainit doctor, start local Ollama, and download the configured local model if needed.");
+            err.println("ERROR: Inference failed: " + e.getMessage());
+            err.println("Check provider configuration or run explainit doctor for local Ollama.");
             return 1;
         } catch (IllegalArgumentException e) {
             err.println("ERROR: " + e.getMessage());
-            err.println("Set EXPLAINIT_MODEL to a downloaded local model and run explainit doctor.");
+            err.println("Check the selected provider and model configuration, then run explainit doctor.");
             return 2;
         } catch (IOException e) {
             err.println("ERROR: Project evidence could not be read: " + e.getMessage());

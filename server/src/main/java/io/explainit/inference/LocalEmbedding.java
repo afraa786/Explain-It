@@ -2,7 +2,7 @@ package io.explainit.inference;
 
 import java.util.List;
 
-public interface LocalEmbedding {
+public interface LocalEmbedding extends EmbeddingInference {
     enum Purpose {
         DOCUMENT("search_document: "), QUERY("search_query: ");
 

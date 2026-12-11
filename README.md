@@ -15,8 +15,8 @@ PowerShell launchers. Uninstall with `npm uninstall -g @afraa786/explainit`.
 From a supported project root, run `explainit` for the interactive assistant or
 use `explainit --help`, `explainit version`, `explainit doctor`,
 `explainit index .`, and `explainit ask "How does authentication work?"`.
-No API key is required. Install and start Ollama and choose a local model as
-described below. The package does not include model weights.
+No API key is required for the default local mode. Install and start Ollama and
+choose a local model as described below. The package does not include model weights.
 
 The npm launcher preserves the current directory. Indexes are kept in each
 project's `.explainit` directory; `scan`, `projects`, and `profile` use the
@@ -82,8 +82,8 @@ interactive assistant and `ask` restore the current project's complete index.
 
 ## Local model setup
 
-Explain-It uses the local Ollama HTTP API; no API key or paid service is
-required. Install [Ollama](https://ollama.com/download), and start it on the
+By default Explain-It uses the local Ollama HTTP API; no API key or paid service
+is required. Install [Ollama](https://ollama.com/download), and start it on the
 default loopback address (`ollama serve` if it is not already running).
 Choose a locally supported GGUF instruct model that fits your RAM or GPU;
 Explain-It does not select or download one automatically. In PowerShell:
@@ -108,6 +108,46 @@ not to change the selected model between validation and inference.
 The client uses only `http://127.0.0.1:11434`, does not follow redirects or
 use a proxy, and does not provide streaming yet. Interrupting the calling Java
 thread cancels an in-flight request.
+
+## Optional hosted chat inference
+
+`EXPLAINIT_AI_PROVIDER` selects `local` (default), `cloud`, or `auto`. For
+cloud, set `EXPLAINIT_CLOUD_BASE_URL` to a trusted HTTPS OpenAI-compatible API
+base such as an endpoint ending in `/v1`, and set `EXPLAINIT_CLOUD_MODEL`.
+`EXPLAINIT_CLOUD_API_KEY` is optional and, when provided, is sent as a bearer
+authorization header. Do not put credentials in the URL or project files.
+The configured service must support JSON-object chat completions and return
+the configured model name. Cloudflare deployment is not part of this phase.
+The selected service may charge for requests. `explainit doctor` checks local
+Ollama readiness, not cloud readiness.
+
+Before **each** cloud request, the interactive terminal displays the destination
+and exact JSON body. Type `SEND` only after reviewing it; any other response,
+EOF, or a non-interactive terminal denies the request. The API key header is
+not shown in the preview. The body contains the system instructions, question,
+up to three recent conversation turns, and bounded retrieved source snippets
+with relative paths and line numbers. It does not contain embedding vectors or
+an entire repository. Indexing and semantic retrieval remain local. The
+application excludes known sensitive files and blocks some recognizable
+credential patterns, but cannot detect every secret embedded in source or a
+question. Known configuration and manifest file types are excluded from the
+code index, but configuration can also appear in source code or conversation
+history. Review the entire preview and decline if anything is sensitive or
+should not be sent.
+Authorization still sends the configured API key to the selected service.
+
+`cloud` never falls back to local. `auto` uses local if cloud is unconfigured
+or approval is denied, and falls back after connection failures, timeouts,
+rate limits, or server errors. Invalid requests, authentication failures and
+malformed responses do not trigger fallback. Each answer reports its provider.
+No cloud requests are made in `local` mode, no cloud retries are performed,
+and requests do not follow redirects or use a proxy.
+
+`EXPLAINIT_CLOUD_EMBEDDING_MODEL` configures the separate cloud query-embedding
+API abstraction. It is not used by CLI indexing or semantic search: document
+embeddings and the published index remain local, and cloud vectors cannot be
+mixed with local vectors. Cloud embedding requests also require per-request
+review and do not send source documents.
 
 ## Local embedding infrastructure
 
@@ -192,7 +232,7 @@ local index and rechecks project boundaries. It searches indexed symbols,
 imports, relationships, and source text lexically, and combines those results
 with local embedding similarity when a complete matching generation is available.
 Only hash-matching source files are used. Up to six bounded snippets are sent to
-the local model. Citations must match a supplied path and stay within its
+the selected model after any required approval. Citations must match a supplied path and stay within its
 retrieved line range.
 Semantic retrieval falls back to lexical search for projects above 128 indexed
 files, 16 MiB of indexed source, or 10,000 embedding chunks. Each semantic
@@ -209,9 +249,9 @@ responses or citations are rejected rather than displayed.
 Search is bounded and may miss relevant files; reindex after adding or changing
 files. The index does not include configuration files or a resolved call graph,
 so those questions can have insufficient evidence. Citation validation cannot
-prove that a model's interpretation is semantically correct. Source snippets go
-only to the configured local Ollama runtime; its cloud-disabled setting cannot
-be verified by Explain-It, so disable cloud features on that server as described
+prove that a model's interpretation is semantically correct. In local mode,
+source snippets go only to the configured local Ollama runtime; its cloud-disabled
+setting cannot be verified by Explain-It, so disable cloud features on that server as described
 above. This command does not maintain a conversation history.
 
 An opt-in real-model smoke test creates a synthetic two-file project and uses

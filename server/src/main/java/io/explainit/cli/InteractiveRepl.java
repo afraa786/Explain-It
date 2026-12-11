@@ -9,8 +9,8 @@ import io.explainit.indexing.IndexedProject;
 import io.explainit.indexing.EmbeddingGenerationService;
 import io.explainit.indexing.SemanticIndexer;
 import io.explainit.inference.InferenceException;
+import io.explainit.inference.InferenceProviders;
 import io.explainit.inference.LocalInferenceConfiguration;
-import io.explainit.inference.OllamaClient;
 import io.explainit.qa.GroundedAnswerService;
 import io.explainit.qa.HybridEvidenceRetriever;
 import io.explainit.qa.IndexUnavailableException;
@@ -79,7 +79,7 @@ final class InteractiveRepl {
         CodeIndexService index = new CodeIndexService();
         HybridEvidenceRetriever retriever = HybridEvidenceRetriever.create(index);
         QuestionAnswerer answerer = new GroundedAnswerService(
-            retriever, new OllamaClient(),
+            retriever, (model, messages) -> InferenceProviders.chat().inferJson(model, messages),
             () -> LocalInferenceConfiguration.fromEnvironment().model());
         return new InteractiveRepl(input, out, err, Path.of("."), index,
             new ProjectDiscoveryService(), answerer, new DoctorCommand(), true,
@@ -195,7 +195,7 @@ final class InteractiveRepl {
         check.setOut(out);
         check.setErr(err);
         check.execute();
-        out.println("Model selection comes from EXPLAINIT_MODEL; restart after changing it.");
+        out.println("Local chat model selection comes from EXPLAINIT_MODEL; cloud uses separate configuration.");
         out.flush();
     }
 
@@ -249,11 +249,11 @@ final class InteractiveRepl {
         } catch (IndexUnavailableException e) {
             err.println("ERROR: " + e.getMessage() + " Run /index; a corrupt index may need manual backup and removal.");
         } catch (InferenceException e) {
-            err.println("ERROR: Local inference failed: " + e.getMessage());
-            err.println("Run /status or explainit doctor; start Ollama and download the configured local model.");
+            err.println("ERROR: Inference failed: " + e.getMessage());
+            err.println("Check provider configuration or run /status and explainit doctor for Ollama.");
         } catch (IllegalArgumentException e) {
             err.println("ERROR: " + e.getMessage());
-            err.println("Set EXPLAINIT_MODEL to a downloaded local model and restart Explain-It.");
+            err.println("Check the selected provider and model configuration, then restart Explain-It.");
         } catch (IOException e) {
             err.println("ERROR: Project evidence could not be read: " + e.getMessage());
         } catch (InterruptedException e) {

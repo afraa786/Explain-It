@@ -1,6 +1,7 @@
 package io.explainit.qa;
 
 import io.explainit.inference.InferenceException;
+import io.explainit.inference.ChatInference;
 import io.explainit.inference.LocalInference;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -57,11 +58,19 @@ public final class GroundedAnswerService implements QuestionAnswerer {
         "Here", "Only", "Some", "Although", "Together", "Also", "One", "First", "Second",
         "Note", "Not", "Whether", "Unknown", "Yes", "I", "API", "HTTP", "JSON", "URL", "SQL");
     private final EvidenceRetriever retriever;
-    private final LocalInference inference;
+    private final ChatInference inference;
     private final Supplier<String> configuredModel;
     private final ObjectMapper mapper = new ObjectMapper();
 
     public GroundedAnswerService(EvidenceRetriever retriever, LocalInference inference,
+                                 Supplier<String> configuredModel) {
+        this(retriever, (model, messages) -> {
+            LocalInference.validateModelName(model);
+            return new ChatInference.Reply(inference.completeJson(model, messages), "local");
+        }, configuredModel);
+    }
+
+    public GroundedAnswerService(EvidenceRetriever retriever, ChatInference inference,
                                  Supplier<String> configuredModel) {
         this.retriever = retriever;
         this.inference = inference;
@@ -97,7 +106,7 @@ public final class GroundedAnswerService implements QuestionAnswerer {
             return new Answer(Status.INSUFFICIENT_EVIDENCE,
                 withWarnings("Insufficient evidence in the indexed project to answer this question.", evidence));
         }
-        String model = LocalInference.validateModelName(configuredModel.get());
+        String model = configuredModel.get();
         List<Map<String, String>> historyContext = new ArrayList<>(recent.stream().map(turn ->
             Map.of("question", limit(turn.question(), 500), "answer", limit(turn.answer(), 1200))).toList());
         List<EvidenceRetriever.Snippet> selected = new ArrayList<>();
@@ -124,10 +133,11 @@ public final class GroundedAnswerService implements QuestionAnswerer {
         }
         EvidenceRetriever.Result sentEvidence = new EvidenceRetriever.Result(selected, warnings);
         String context = context(question, historyContext, selected);
-        String response = inference.completeJson(model, List.of(
+        ChatInference.Reply response = inference.inferJson(model, List.of(
             new LocalInference.Message(LocalInference.Role.SYSTEM, SYSTEM),
             new LocalInference.Message(LocalInference.Role.USER, context)));
-        return validateAndRender(response, sentEvidence);
+        Answer validated = validateAndRender(response.text(), sentEvidence);
+        return new Answer(validated.status(), validated.text() + "\nInference provider: " + response.provider());
     }
 
     private boolean fits(String question, List<Map<String, String>> history,

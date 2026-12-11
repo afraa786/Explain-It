@@ -5,7 +5,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
-public interface LocalInference {
+public interface LocalInference extends ChatInference {
     int MAX_PROMPT_UTF8_BYTES = 6000;
     Pattern MODEL_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._/-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?");
     Pattern CLOUD_NAME = Pattern.compile("(^|[-:._/])cloud($|[-:._/])");
@@ -38,6 +38,12 @@ public interface LocalInference {
     default String completeJson(String model, List<Message> messages)
         throws InferenceException, InterruptedException {
         return complete(model, messages);
+    }
+
+    @Override
+    default ChatInference.Reply inferJson(String model, List<Message> messages)
+        throws InferenceException, InterruptedException {
+        return new ChatInference.Reply(completeJson(model, messages), "local");
     }
 
     static String validateModelName(String value) {
