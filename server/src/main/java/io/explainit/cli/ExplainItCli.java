@@ -77,7 +77,8 @@ public final class ExplainItCli implements Callable<Integer> {
 
     static int run(String[] args, PrintWriter out, PrintWriter err) {
         CommandLine commandLine = commandLine(
-            new ProjectScanService(),
+            // Capped like sub-projects; --project-timeout is enforced by the scan itself.
+            BoundedScan.service(java.time.Duration.ofDays(1)),
             scanCache()
         );
         commandLine.setOut(out);

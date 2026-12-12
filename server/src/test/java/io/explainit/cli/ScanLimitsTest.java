@@ -1,6 +1,5 @@
 package io.explainit.cli;
 
-import io.explainit.service.ProjectScanService;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
@@ -128,7 +127,7 @@ class ScanLimitsTest {
 
     private JsonNode scan(String folder) throws Exception {
         StringWriter out = new StringWriter();
-        CommandLine command = new CommandLine(new ScanCommand(new ProjectScanService(),
+        CommandLine command = new CommandLine(new ScanCommand(BoundedScan.service(java.time.Duration.ofMinutes(10)),
             new ScanCacheService(temp.resolve("cache"))));
         command.setOut(new PrintWriter(out, true));
         command.setErr(new PrintWriter(new StringWriter()));

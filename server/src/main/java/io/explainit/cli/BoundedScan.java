@@ -47,9 +47,14 @@ final class BoundedScan {
             .maxTextFileBytes(FileTraversalPolicy.MEBIBYTE).maxDuration(timeout).build();
     }
 
+    /** A scan service that applies the per-project caps. */
+    static ProjectScanService service(Duration timeout) {
+        return new ProjectScanService(new ProjectDiscoveryService(policy(timeout)),
+            new ProjectAnalysisOrchestrator());
+    }
+
     static Function<Path, ProjectScanResult> analyzer(Duration timeout) {
-        return root -> new ProjectScanService(new ProjectDiscoveryService(policy(timeout)),
-            new ProjectAnalysisOrchestrator()).scan(root);
+        return root -> service(timeout).scan(root);
     }
 
     static Outcome run(Path folder, int maxDepth, int maxProjects, Duration timeout,
@@ -79,8 +84,7 @@ final class BoundedScan {
             long begin = System.nanoTime();
             String path = relative;
             FutureTask<One> task = new FutureTask<>(() -> {
-                // A selected folder that is itself a project gets the same caps as any other.
-                ProjectScanResult scan = (found.roots().isEmpty() ? whole : analyzer).apply(root);
+                ProjectScanResult scan = (single ? whole : analyzer).apply(root);
                 ProjectInventory.Project project = ProjectInventory.of(root, path, scan, policy(timeout));
                 boolean capped = project.problems().contains(ProjectInventory.FILE_CAP);
                 return new One(scan, project, capped);
