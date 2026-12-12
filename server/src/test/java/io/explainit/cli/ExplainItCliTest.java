@@ -87,7 +87,7 @@ class ExplainItCliTest {
         assertTrue(output.toString().contains("Scan status: COMPLETE"));
         assertTrue(output.toString().contains("Projects: discovered=1"));
         assertTrue(output.toString().contains("project"));
-        assertEquals("", errors.toString());
+        assertTrue(errors.toString().contains("Discovering projects..."));
     }
 
     @Test

@@ -149,6 +149,7 @@ public final class OllamaClient implements LocalInference {
         payload.put("model", model);
         payload.put("messages", payloadMessages);
         payload.put("stream", false);
+        payload.put("keep_alive", "10m");
         payload.put("options", json
             ? Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS, "temperature", temperature)
             : Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS));

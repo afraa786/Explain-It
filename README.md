@@ -50,6 +50,35 @@ Run these from a project root.
 The chat model defaults to `llama3.1:8b`. Set `EXPLAINIT_MODEL` to use another
 local model.
 
+## Chat answers
+
+- Questions about entry points, how to run, build tool or dependencies are
+  answered without a model, as exact lines from manifests and conventional files
+  with `file:line` citations. These files are read directly, not from the index.
+- Other questions go to the model. Each statement is checked on its own; only
+  passing statements are shown, unchanged, followed by how many were left out.
+- If none pass, after one retry you get "Unverified evidence (not an answer)".
+
+## Scanning large folders
+
+`scan` looks for project roots (a folder with `pom.xml`, `build.gradle`,
+`package.json`, `requirements.txt`, `pyproject.toml`, `go.mod`, `Cargo.toml`,
+`*.csproj`, `*.sln`, `composer.json` or `Gemfile`) and does not look for more
+projects below one; `server/` and `client/` count as part of it. Dot folders,
+`node_modules`, `target`, `dist`, `build`, `vendor` and similar folders, links
+and junctions are not entered.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--max-depth N` | 4 | Folder levels searched for projects |
+| `--max-projects N` | 50 | Projects scanned at most |
+| `--project-timeout SECONDS` | 30 | Time limit per project |
+| `--json` | off | JSON only on standard output |
+
+Each project is limited to 20,000 files of up to 1 MB. Progress goes to standard
+error. A `SKIPPED` section (`skipped` in JSON) lists projects that timed out or
+failed and any limit that was reached.
+
 ## Demo
 
 A folder with a Spring Boot API, a React app, a Go service, a Python tool and one
@@ -72,19 +101,21 @@ TESTING
   Jest - 1 project(s)
     web: package.json (jest)
 
-> explainit index gosvc
+> explainit index web
 Index status: COMPLETE
 > explainit chat .
-> What does the gosvc project do?
+> Where is HTTP handling set up in web?
 Model interpretation; verify statements against the cited source.
-Inference: The gosvc project launches an application. [gosvc/main.go:3-3]
+Inference: The HTTP handling is set up in the app. [web/src/app.ts:1-2]
+> How does pytool work?
+ERROR: Project pytool has no usable index. Run: explainit index <project-folder>
 ```
 
 ## Limits
 
-- `chat` only searches indexed projects. If `explainit index <folder>` reports
-  `PARTIAL` (for example one project has an invalid manifest), nothing is saved;
-  index the projects one at a time instead.
+- `chat` only searches indexed projects. `explainit index <folder>` indexes each
+  project separately; a project that fails (for example an invalid manifest) is
+  reported and not saved, and the others are still usable.
 - A folder with only a `requirements.txt` is scanned but cannot be indexed, so
   `chat` cannot answer about it.
 - A question that names a project folder is answered from that project.
@@ -95,6 +126,8 @@ Inference: The gosvc project launches an application. [gosvc/main.go:3-3]
   JavaScript/JSX, TypeScript/TSX, Python, Go, Kotlin and C#. Other files,
   including Astro, Vue and Svelte components, are not indexed.
 - There is no resolved call graph.
+- Expect failed answers. In local tests `llama3.1:8b` verified about half of
+  the questions asked, taking roughly 30 to 110 seconds each on the test machine.
 - Answer quality and speed depend on the local model and hardware. Small models
   often fail to produce an answer that passes citation checks. When that happens
   `ask` prints evidence labelled "Unverified evidence (not an answer)" and exits
