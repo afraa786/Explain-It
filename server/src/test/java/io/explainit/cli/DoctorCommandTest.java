@@ -15,7 +15,8 @@ class DoctorCommandTest {
     @Test
     void reportsReadyWithSelectedLocalModelAndAllowsOptionOverride() throws Exception {
         LocalInference inference = mock(LocalInference.class);
-        when(inference.listModels()).thenReturn(List.of(new LocalInference.Model("small:latest", true)));
+        when(inference.listModels()).thenReturn(List.of(new LocalInference.Model("small:latest", true),
+            new LocalInference.Model("nomic-embed-text:latest", true)));
         StringWriter out = new StringWriter();
         int exit = command(inference, true, "different", out).execute("doctor", "--model", "small");
         assertEquals(0, exit);
@@ -63,6 +64,18 @@ class DoctorCommandTest {
         StringWriter invalid = new StringWriter();
         assertEquals(2, command(inference, true, "model:cloud", invalid).execute("doctor"));
         assertTrue(invalid.toString().contains("cloud models are not supported"));
+    }
+
+    @Test
+    void failsWithExactFixWhenOnlyTheEmbeddingModelIsMissing() throws Exception {
+        LocalInference inference = mock(LocalInference.class);
+        when(inference.listModels()).thenReturn(List.of(new LocalInference.Model("small:latest", true)));
+        StringWriter out = new StringWriter();
+        assertEquals(1, command(inference, true, "small", out).execute("doctor"));
+        assertTrue(out.toString().contains("[PASS] Chat model small"));
+        assertTrue(out.toString().contains("[FAIL] Embedding model nomic-embed-text"));
+        assertTrue(out.toString().contains("Fix: ollama pull nomic-embed-text"));
+        verify(inference, never()).completeJson(anyString(), anyList());
     }
 
     private CommandLine command(LocalInference inference, boolean installed, String model, StringWriter out) {

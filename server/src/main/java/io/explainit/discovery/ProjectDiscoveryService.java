@@ -637,6 +637,7 @@ public final class ProjectDiscoveryService {
                 primaryMarkers.add(marker.getType());
             }
         }
+        boolean ambiguousMarkers = ecosystems.size() > 1 || primaryMarkers.size() > 1;
         if (sourceFile != null) {
             ProjectEcosystem sourceEcosystem = ecosystemForSource(sourceFile);
             if (sourceEcosystem != ProjectEcosystem.UNKNOWN) {
@@ -646,7 +647,7 @@ public final class ProjectDiscoveryService {
         builder.ecosystem = ecosystems.isEmpty()
             ? ProjectEcosystem.UNKNOWN
             : (ecosystems.size() == 1 ? ecosystems.iterator().next() : ProjectEcosystem.MIXED);
-        if (ecosystems.size() > 1 || primaryMarkers.size() > 1) {
+        if (ambiguousMarkers) {
             builder.ambiguous = true;
             builder.partial = true;
             issues.add(

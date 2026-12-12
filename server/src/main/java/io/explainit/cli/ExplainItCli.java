@@ -58,6 +58,12 @@ public final class ExplainItCli implements Callable<Integer> {
     }
 
     public static void main(String[] args) {
+        // The CLI reports failures itself; library logging would print stack traces to users.
+        if (System.getenv("EXPLAINIT_DEBUG") == null
+            && org.slf4j.LoggerFactory.getLogger(org.slf4j.Logger.ROOT_LOGGER_NAME)
+                instanceof ch.qos.logback.classic.Logger root) {
+            root.setLevel(ch.qos.logback.classic.Level.OFF);
+        }
         System.exit(run(args));
     }
 
@@ -113,6 +119,10 @@ public final class ExplainItCli implements Callable<Integer> {
         commandLine.addSubcommand(
             "ask",
             new AskCommand()
+        );
+        commandLine.addSubcommand(
+            "chat",
+            new ChatCommand()
         );
         return commandLine;
     }

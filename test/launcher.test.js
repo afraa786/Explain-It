@@ -57,6 +57,22 @@ test('rejects missing, old, unrecognizable or timed-out Java', () => {
   }
 });
 
+test('doctor prints a pass/fail line with the fix when Java is missing or old', () => {
+  for (const result of [{ error: Object.assign(new Error('x'), { code: 'ENOENT' }), status: null },
+    { status: 0, stderr: 'java version "1.8.0_402"' }]) {
+    const h = harness([result]);
+    assert.equal(h.invoke(['doctor']), 1);
+    assert.match(h.errors.join('\n'), /\[FAIL\] Java 17\+\n\s+Fix: .*adoptium/);
+  }
+});
+
+test('postinstall only prints the doctor reminder and succeeds', () => {
+  assert.doesNotMatch(manifest.scripts.postinstall, /http|curl|fetch|spawn|exec|require/);
+  const result = spawnSync(manifest.scripts.postinstall, { shell: true, encoding: 'utf8' });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout.trim(), "Run 'explainit doctor' to check your setup.");
+});
+
 test('reports missing bundled files and propagates Java failure', () => {
   const messages = [];
   assert.equal(run([], {

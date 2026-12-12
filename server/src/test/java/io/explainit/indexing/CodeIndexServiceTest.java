@@ -1,6 +1,8 @@
 package io.explainit.indexing;
 
 import io.explainit.discovery.ProjectDiscoveryService;
+import io.explainit.qa.IndexEvidenceRetriever;
+import io.explainit.indexing.parser.SourceParserFactory;
 import io.explainit.util.FileTraversalPolicy;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -24,7 +26,7 @@ class CodeIndexServiceTest {
     @Test
     void persistentSnapshotsRestoreAndIncrementallyReplaceChangedAndDeletedFiles() throws Exception {
         Path root = createRoot("persistent-incremental");
-        createProject(root, "pom.xml", "<project/>", "src/App.java",
+        createProject(root, "package.json", "{}", "src/App.java",
             "package example;\nimport java.util.List;\nclass App extends Base { void oldMethod() {} }\n");
         Files.writeString(root.resolve("src/Keep.java"), "package example; class Keep {}\n");
         CodeIndexResult first = new CodeIndexService().index(root);
@@ -280,6 +282,75 @@ class CodeIndexServiceTest {
     }
 
     @Test
+    void mixedLanguagesProduceEvidenceWhileUnsupportedTypesAreReported() throws Exception {
+        Path root = createRoot("mixed-language-registry");
+        createProject(root, "pom.xml", "<project/>", "src/App.java",
+            "package sample;\nclass App { void javaSignal() {} }\n");
+        var sources = java.util.Map.of(
+            "worker.js", "export function javascriptSignal() { return 1; }\n",
+            "worker.ts", "export function typescriptSignal(): number { return 1; }\n",
+            "worker.py", "def pythonSignal():\n    return 1\n",
+            "worker.go", "package sample\nfunc golangSignal() {}\n",
+            "Worker.cs", "namespace Sample;\nclass Worker {\n  void csharpSignal() {}\n}\n",
+            "Worker.kt", "package sample\nfun kotlinSignal() {}\n");
+        for (var entry : sources.entrySet()) Files.writeString(root.resolve("src").resolve(entry.getKey()), entry.getValue());
+        var unsupported = java.util.Map.ofEntries(
+            java.util.Map.entry("native.c", "int main() { return 0; }"),
+            java.util.Map.entry("native.cpp", "int main() { return 0; }"),
+            java.util.Map.entry("lib.rs", "fn main() {}"),
+            java.util.Map.entry("server.php", "<?php echo 'hello';"),
+            java.util.Map.entry("page.html", "<main>Hello</main>"),
+            java.util.Map.entry("style.css", "body { color: red; }"),
+            java.util.Map.entry("page.vue", "<template>Hello</template>"),
+            java.util.Map.entry("page.svelte", "<h1>Hello</h1>"),
+            java.util.Map.entry("page.astro", "---\nconst x = 1;\n---\n<h1>{x}</h1>"));
+        for (var entry : unsupported.entrySet()) Files.writeString(root.resolve("src").resolve(entry.getKey()), entry.getValue());
+        Files.writeString(root.resolve("src/mystery.xyz"), "unknown");
+        Files.writeString(root.resolve(".env"), "SYNTHETIC_SECRET_DO_NOT_INDEX=example\n");
+        CodeIndexResult result = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, result.getStatus(), () -> result.getIssues().stream()
+            .map(issue -> issue.getCode() + ": " + issue.getRelativePath() + " " + issue.getMessage())
+            .collect(Collectors.joining("\n")));
+        IndexedProject project = projectAt(result, ".");
+        assertEquals(7, project.getFiles().size());
+        for (String file : unsupported.keySet()) {
+            assertEquals(SourceParserFactory.FileType.UNSUPPORTED,
+                SourceParserFactory.classify(Path.of(file)).type());
+            assertTrue(result.getIssues().stream().anyMatch(issue -> issue.getRelativePath().equals("src/" + file)
+                && issue.getCode() == CodeIndexIssue.Code.UNSUPPORTED_FILE));
+        }
+
+        assertEquals(SourceParserFactory.FileType.UNKNOWN, SourceParserFactory.classify(Path.of("mystery.xyz")).type());
+        assertTrue(result.getIssues().stream().anyMatch(issue -> issue.getRelativePath().equals("src/mystery.xyz")
+            && issue.getMessage().contains("not recognized")));
+        assertTrue(project.getFiles().stream().noneMatch(file -> file.getRelativePath().equals(".env")));
+        var retriever = new IndexEvidenceRetriever(new CodeIndexService());
+        for (String symbol : List.of("javaSignal", "javascriptSignal", "typescriptSignal", "pythonSignal",
+            "golangSignal", "csharpSignal", "kotlinSignal")) {
+            assertTrue(project.getSymbols().stream().anyMatch(value -> value.getName().equals(symbol)), symbol);
+            assertTrue(retriever.retrieve(root, symbol).snippets().stream()
+                .anyMatch(snippet -> snippet.content().contains(symbol)), symbol);
+        }
+    }
+
+    @Test
+    void registryClassifiesMetadataBeforeSourcesAndDistinguishesUnknownTypes() {
+        assertEquals(SourceParserFactory.FileType.METADATA,
+            SourceParserFactory.classify(Path.of("build.gradle.kts")).type());
+        assertEquals(SourceParserFactory.FileType.METADATA,
+            SourceParserFactory.classify(Path.of("package.json")).type());
+        assertEquals(SourceParserFactory.FileType.SOURCE,
+            SourceParserFactory.classify(Path.of("Feature.KTS")).type());
+        assertEquals(IndexedLanguage.KOTLIN, SourceParserFactory.classify(Path.of("Feature.KTS")).language());
+        assertEquals(SourceParserFactory.FileType.BINARY,
+            SourceParserFactory.classify(Path.of("IMAGE.PNG")).type());
+        assertEquals(SourceParserFactory.FileType.UNSUPPORTED,
+            SourceParserFactory.classify(Path.of("view.vue")).type());
+        assertEquals(SourceParserFactory.FileType.UNKNOWN,
+            SourceParserFactory.classify(Path.of("view.unrecognized")).type());
+    }
+
+    @Test
     void extractsJavaPackageImportsNestedSymbolsAndRelationships() throws Exception {
         Path root = createRoot("java");
         createProject(root, "pom.xml", "<project/>",
@@ -336,8 +407,7 @@ class CodeIndexServiceTest {
         assertEquals(CodeIndexStatus.PARTIAL, result.getStatus());
         IndexedProject project = projectAt(result, ".");
         assertTrue(project.getFiles().stream()
-            .anyMatch(file -> file.getRelativePath().equals("notes.rb")
-                && file.getStatus() == IndexedFileStatus.UNSUPPORTED));
+            .noneMatch(file -> file.getRelativePath().equals("notes.rb")));
         assertTrue(project.getFiles().stream()
             .anyMatch(file -> file.getRelativePath().endsWith("App.java")
                 && file.getStatus() == IndexedFileStatus.PARTIAL));
@@ -568,8 +638,7 @@ class CodeIndexServiceTest {
                 .anyMatch(file -> file.getRelativePath().endsWith("App.java")
                     && file.getStatus() == IndexedFileStatus.PARTIAL));
             assertTrue(project.getFiles().stream()
-                .anyMatch(file -> file.getRelativePath().equals("notes.rb")
-                    && file.getStatus() == IndexedFileStatus.UNSUPPORTED));
+                .noneMatch(file -> file.getRelativePath().equals("notes.rb")));
             assertIssue(result, CodeIndexIssue.Code.MALFORMED_SOURCE);
             assertIssue(result, CodeIndexIssue.Code.UNSUPPORTED_FILE);
         }
@@ -848,6 +917,37 @@ class CodeIndexServiceTest {
     }
 
     @Test
+    void javascriptDelimitersHandleRegexTemplatesStringsAndComments() throws Exception {
+        Path root = createRoot("javascript-delimiters");
+        createProject(root, "package.json", "{}", "src/app.ts",
+            "const regex = /[/'\"{}()\\[\\]]+\\/x/gi;\n"
+                + "const quotient = 10 / 2;\n"
+                + "if (quotient) /[{}]/.test('x');\n"
+                + "const template = `outer ${`inner ${format({ value: 1 })}`}`;\n"
+                + "const text = '})]'; // } ] )\n"
+                + "/* { [( */\n"
+                + "export function format(value: unknown) { return value; }\n");
+        CodeIndexResult result = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, result.getStatus(), () -> result.getIssues().stream()
+            .map(issue -> issue.getCode() + ": " + issue.getRelativePath()).collect(Collectors.joining(", ")));
+        assertTrue(projectAt(result, ".").getSymbols().stream()
+            .anyMatch(symbol -> symbol.getName().equals("format")));
+    }
+
+    @Test
+    void javascriptUnbalancedSourceStillPreventsSnapshotPublication() throws Exception {
+        Path root = createRoot("javascript-unbalanced");
+        createProject(root, "package.json", "{}", "src/app.js",
+            "const pattern = /[\\/{}]/;\n"
+                + "const quotient = (10) / 2 / (5);\n".repeat(10)
+                + "function broken() {\n");
+        CodeIndexResult result = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.PARTIAL, result.getStatus());
+        assertIssue(result, CodeIndexIssue.Code.MALFORMED_SOURCE);
+        assertTrue(new CodeIndexService().restoreProject(root).isEmpty());
+    }
+
+    @Test
     void pythonExtractsMethodsNestedFunctionsRelativeImportsAndTripleStrings() throws Exception {
         Path root = createRoot("python-parser");
         createProject(root, "pyproject.toml", "[project]",
@@ -979,10 +1079,82 @@ class CodeIndexServiceTest {
             .anyMatch(file -> file.getRelativePath().equals("src/generated/Owned.java")));
         assertFalse(project.getFiles().stream()
             .anyMatch(file -> file.getRelativePath().equals("generated/Generated.java")));
-        assertTrue(project.getFiles().stream()
-            .anyMatch(file -> file.getRelativePath().equals("Binary.java")
-                && file.getStatus() == IndexedFileStatus.UNSUPPORTED));
-        assertIssue(result, CodeIndexIssue.Code.UNSUPPORTED_FILE);
+        assertFalse(project.getFiles().stream()
+            .anyMatch(file -> file.getRelativePath().equals("Binary.java")));
+        assertEquals(CodeIndexStatus.PARTIAL, result.getStatus());
+        assertIssue(result, CodeIndexIssue.Code.FILE_UNREADABLE);
+    }
+
+    @Test
+    void skipsAssetsAndUnsupportedFilesWithoutAffectingCompleteIncrementalSnapshots() throws Exception {
+        Path root = createRoot("mixed-assets");
+        createProject(root, "package.json", "{\"name\":\"mixed\"}", "src/main.js",
+            "import { run } from './worker';\nrun();\n");
+        Files.writeString(root.resolve("src/worker.ts"), "export function run() { return 1; }\n");
+        Files.writeString(root.resolve("src/Page.astro"), "---\nimport Widget from './Widget.astro';\n---\n<Widget />\n");
+        for (String name : List.of("logo.svg", "style.css", "server.php", "guide.mdoc", "unknown.xyz")) {
+            Files.writeString(root.resolve("src").resolve(name), "unsupported");
+        }
+        for (String name : List.of("image.png", "photo.avif", "image.webp", "font.woff2", "movie.mp4", "icon.ico")) {
+            Files.write(root.resolve("src").resolve(name), new byte[] {(byte) 0xff, 0, (byte) 0xfe});
+        }
+        Files.write(root.resolve("src/movie.mp4"), new byte[6 * 1024 * 1024]);
+
+        CodeIndexResult first = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, first.getStatus());
+        IndexedProject project = projectAt(first, ".");
+        assertEquals(Set.of("src/main.js", "src/worker.ts"),
+            project.getFiles().stream().map(IndexedFile::getRelativePath).collect(Collectors.toSet()));
+        assertEquals(6, project.getIssues().stream()
+            .filter(issue -> issue.getCode() == CodeIndexIssue.Code.UNSUPPORTED_FILE).count());
+        assertEquals(6, project.getIssues().stream()
+            .filter(issue -> issue.getCode() == CodeIndexIssue.Code.BINARY_FILE_SKIPPED).count());
+        assertTrue(new SourceChunker().chunk(root, project).stream()
+            .allMatch(chunk -> chunk.relativePath().endsWith(".js") || chunk.relativePath().endsWith(".ts")));
+        assertTrue(new CodeIndexService().restoreProject(root).isPresent());
+
+        Files.write(root.resolve("src/image.png"), new byte[] {(byte) 0x80});
+        Files.writeString(root.resolve("src/Page.astro"), "<main>Changed</main>\n");
+        CodeIndexResult second = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, second.getStatus());
+        assertEquals(2, second.getUnchangedFiles().size());
+        assertTrue(second.getChangedFiles().isEmpty());
+        assertTrue(second.getDeletedFiles().isEmpty());
+    }
+
+    @Test
+    void invalidUtf8SourceIsPartialAndDoesNotReplaceCompleteSnapshot() throws Exception {
+        Path root = createRoot("unreadable-source");
+        createProject(root, "pom.xml", "<project/>", "src/App.java", "class App {}\n");
+        CodeIndexResult complete = new CodeIndexService().index(root);
+        String id = projectAt(complete, ".").getId();
+        Files.write(root.resolve("src/App.java"), new byte[] {(byte) 0xff, (byte) 0xfe});
+
+        CodeIndexResult partial = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.PARTIAL, partial.getStatus());
+        assertIssue(partial, CodeIndexIssue.Code.FILE_UNREADABLE);
+        CodeIndexService restored = new CodeIndexService();
+        assertTrue(restored.restoreProject(root).isPresent());
+        assertTrue(restored.findSymbol(id, "App").isPresent());
+    }
+
+    @Test
+    void inaccessibleSourceIsReportedAsPartialWhenPermissionsAreEnforced() throws Exception {
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+            Files.getFileStore(tempDir).supportsFileAttributeView("posix"));
+        Path root = createRoot("inaccessible-source");
+        createProject(root, "pom.xml", "<project/>", "src/App.java", "class App {}\n");
+        Path source = root.resolve("src/App.java");
+        Set<java.nio.file.attribute.PosixFilePermission> original = Files.getPosixFilePermissions(source);
+        try {
+            Files.setPosixFilePermissions(source, Set.of());
+            org.junit.jupiter.api.Assumptions.assumeFalse(Files.isReadable(source));
+            CodeIndexResult result = new CodeIndexService().index(root);
+            assertEquals(CodeIndexStatus.PARTIAL, result.getStatus());
+            assertIssue(result, CodeIndexIssue.Code.FILE_UNREADABLE);
+        } finally {
+            Files.setPosixFilePermissions(source, original);
+        }
     }
 
     private Path createRoot(String name) throws Exception {

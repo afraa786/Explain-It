@@ -1,6 +1,7 @@
 package io.explainit.inference;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -38,6 +39,28 @@ public interface LocalInference extends ChatInference {
     default String completeJson(String model, List<Message> messages)
         throws InferenceException, InterruptedException {
         return complete(model, messages);
+    }
+
+    default String completeJson(String model, List<Message> messages, double temperature)
+        throws InferenceException, InterruptedException {
+        throw new InferenceException(InferenceException.Reason.UNAVAILABLE,
+            "The local inference client does not support a retry temperature.");
+    }
+
+    default String completeJson(String model, List<Message> messages, Map<String, Object> schema)
+        throws InferenceException, InterruptedException {
+        return completeJson(model, messages);
+    }
+
+    default String completeJson(String model, List<Message> messages, double temperature, Map<String, Object> schema)
+        throws InferenceException, InterruptedException {
+        return completeJson(model, messages, temperature);
+    }
+
+    @Override
+    default ChatInference.Reply retryJson(String model, List<Message> messages, double temperature)
+        throws InferenceException, InterruptedException {
+        return new ChatInference.Reply(completeJson(model, messages, temperature), "local");
     }
 
     @Override

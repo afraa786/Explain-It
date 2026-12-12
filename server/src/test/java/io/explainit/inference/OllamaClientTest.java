@@ -45,7 +45,25 @@ class OllamaClientTest {
         assertTrue(request.get().contains("\"stream\":false"));
         assertTrue(request.get().contains("\"content\":\"Hello\""));
         assertTrue(request.get().contains("\"num_ctx\":8192"));
-        assertTrue(request.get().contains("\"num_predict\":768"));
+        assertTrue(request.get().contains("\"num_predict\":1536"));
+    }
+
+    @Test
+    void jsonRetryUsesRequestedTemperature() throws Exception {
+        startServer();
+        server.createContext("/api/tags", exchange -> respond(exchange, 200, localModel));
+        AtomicReference<String> request = new AtomicReference<>();
+        server.createContext("/api/chat", exchange -> {
+            request.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, "{\"model\":\"small:latest\",\"message\":{\"role\":\"assistant\","
+                + "\"content\":\"{}\"},\"done\":true}");
+        });
+        OllamaClient client = client(Duration.ofSeconds(2));
+        var messages = List.of(new LocalInference.Message(LocalInference.Role.USER, "Hello"));
+        client.completeJson("small", messages);
+        assertTrue(request.get().contains("\"temperature\":0.0"));
+        client.completeJson("small", messages, 0.3);
+        assertTrue(request.get().contains("\"temperature\":0.3"));
     }
 
     @Test

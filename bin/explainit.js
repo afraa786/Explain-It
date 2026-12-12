@@ -22,6 +22,11 @@ function run(args, options = {}) {
       error('Windows CMD: set "JAVA_HOME=C:\\path\\to\\jdk" or set "JAVA_HOME="');
     }
   };
+  const doctorFailure = () => {
+    if (args[0] !== 'doctor') return;
+    error('[FAIL] Java 17+');
+    error('  Fix: install Java 17 or newer from https://adoptium.net/ then run: explainit doctor');
+  };
   const version = spawn(java, ['-version'], {
     encoding: 'utf8',
     timeout: 10000,
@@ -31,12 +36,14 @@ function run(args, options = {}) {
     error('Explain-It could not run Java. Install Java 17 or newer and set JAVA_HOME or add java to PATH: https://adoptium.net/');
     if (version.error && version.error.code !== 'ENOENT') error(`Java check failed: ${version.error.message}`);
     javaHomeHelp();
+    doctorFailure();
     return 1;
   }
   const match = `${version.stderr || ''}\n${version.stdout || ''}`.match(/version\s+"(?:1\.)?(\d+)/i);
   if (!match || Number(match[1]) < 17) {
     error('Explain-It requires Java 17 or newer. Install a supported JDK or JRE and update JAVA_HOME or PATH: https://adoptium.net/');
     javaHomeHelp();
+    doctorFailure();
     return 1;
   }
   const jar = path.join(root, 'dist', 'java', 'explainit-cli.jar');

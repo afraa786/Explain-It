@@ -108,6 +108,21 @@ class EmbeddingGenerationServiceTest {
     }
 
     @Test
+    void embedsOnlySupportedSourceWhenAssetsAreSkipped() throws Exception {
+        project();
+        Files.write(root.resolve("src/picture.webp"), new byte[] {(byte) 0xff, 0});
+        Files.writeString(root.resolve("src/Page.astro"), "<main>Do not embed this</main>");
+        String id = index();
+        FakeEmbedding client = new FakeEmbedding();
+        SemanticIndexer.Progress progress = new EmbeddingGenerationService(
+            new EmbeddingStore(), new SourceChunker(), client).index(root, id, ignored -> { });
+        assertTrue(progress.generated() > 0);
+        assertTrue(client.inputs.stream().allMatch(text ->
+            text.contains("File: src/A.java") || text.contains("File: src/B.java")));
+        assertTrue(client.inputs.stream().noneMatch(text -> text.contains("Do not embed this")));
+    }
+
+    @Test
     void batchesRequestsAndPreservesPreviousGenerationAfterLaterBatchFails() throws Exception {
         project();
         StringBuilder text = new StringBuilder("class Many {\n");
@@ -258,6 +273,7 @@ class EmbeddingGenerationServiceTest {
         boolean interrupt;
         boolean changeIdentity;
         int failAt = -1;
+        final List<String> inputs = new ArrayList<>();
 
         @Override
         public Identity identity() {
@@ -271,6 +287,7 @@ class EmbeddingGenerationServiceTest {
         @Override
         public Result embed(Purpose purpose, List<String> texts) throws InferenceException, InterruptedException {
             requests++;
+            inputs.addAll(texts);
             assertEquals(Purpose.DOCUMENT, purpose);
             assertTrue(texts.size() <= 16);
             assertTrue(texts.stream().mapToInt(text ->

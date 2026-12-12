@@ -29,6 +29,9 @@ public final class ScanCommand implements Callable<Integer> {
     )
     private Path directory;
 
+    @picocli.CommandLine.Option(names = "--json", description = "Print the technology inventory as JSON only.")
+    private boolean json;
+
     @Spec
     private picocli.CommandLine.Model.CommandSpec spec;
 
@@ -70,7 +73,7 @@ public final class ScanCommand implements Callable<Integer> {
             return 2;
         }
 
-        out.printf("Scanning: %s%n", normalized);
+        if (!json) out.printf("Scanning: %s%n", normalized);
         final ProjectScanResult result;
         try {
             result = scanService.scan(normalized);
@@ -91,7 +94,15 @@ public final class ScanCommand implements Callable<Integer> {
                 return 1;
             }
         }
+        ProjectInventory.Inventory inventory = ProjectInventory.of(normalized, result);
+        if (json) {
+            out.println(new tools.jackson.databind.ObjectMapper().writerWithDefaultPrettyPrinter()
+                .writeValueAsString(inventory));
+            out.flush();
+            return allFailed || result.getStatus() == ProjectScanStatus.FAILED ? 1 : 0;
+        }
         printResult(result, out);
+        printInventory(inventory, out);
         if (allFailed) {
             out.println("All analyzable projects failed; the previous scan cache was preserved.");
             return 1;
@@ -104,6 +115,29 @@ public final class ScanCommand implements Callable<Integer> {
             out.println("No analyzable projects were found; the empty scan was saved.");
         }
         return 0;
+    }
+
+    private void printInventory(ProjectInventory.Inventory inventory, PrintWriter out) {
+        out.printf("%nPER PROJECT%n");
+        for (ProjectInventory.Project project : inventory.projects()) {
+            out.printf("%n%s [%s]%n", project.name(), project.path());
+            if (!project.languages().isEmpty()) out.println("  Languages: " + project.languages().entrySet()
+                .stream().map(e -> e.getKey() + " (" + e.getValue() + ")")
+                .collect(java.util.stream.Collectors.joining(", ")));
+            project.technologies().forEach((category, items) ->
+                out.println("  " + category + ": " + String.join(", ", items.keySet())));
+            project.problems().forEach(problem -> out.println("  Problem: " + problem));
+        }
+        out.printf("%nTECHNOLOGY PROFILE (all projects; heuristic, not proof of proficiency)%n");
+        inventory.technologies().forEach((category, items) -> {
+            out.printf("%n%s%n", category.toUpperCase(java.util.Locale.ROOT));
+            items.forEach((name, uses) -> {
+                Integer files = "Languages".equals(category) ? inventory.languages().get(name) : null;
+                out.printf("  %s - %d project(s)%s%n", name, uses.size(),
+                    files == null ? "" : ", " + files + " file(s)");
+                uses.forEach(use -> out.printf("    %s: %s%n", use.project(), use.evidence()));
+            });
+        });
     }
 
     private void printResult(ProjectScanResult result, PrintWriter out) {

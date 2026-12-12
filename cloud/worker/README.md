@@ -56,7 +56,7 @@ Worker and Workers AI usage may incur charges.
 1. From CMD, install and validate the Worker:
 
    ```cmd
-   cd /d C:\Users\Afraa\Downloads\Explain-It\cloud\worker
+   cd cloud\worker
    npm ci
    npm test
    npm run typecheck

@@ -28,6 +28,15 @@ import java.util.Set;
 /** Storage for complete embedding generations associated with a complete code index. */
 public final class EmbeddingStore {
     private final CodeIndexStore store = new CodeIndexStore();
+    private final Map<String, String> environment;
+
+    public EmbeddingStore() {
+        this(System.getenv());
+    }
+
+    public EmbeddingStore(Map<String, String> environment) {
+        this.environment = Map.copyOf(environment);
+    }
 
     public record Snapshot(IndexedProject project, long generation) {
         public Snapshot {
@@ -325,8 +334,16 @@ public final class EmbeddingStore {
         return result;
     }
 
-    private static void checkRetrievalLimit(IndexedProject project) throws IOException {
-        if (project.getFiles().size() > 128
+    private void checkRetrievalLimit(IndexedProject project) throws IOException {
+        String configured = environment.getOrDefault("EXPLAINIT_SEMANTIC_MAX_FILES", "1000");
+        int maxFiles;
+        try {
+            maxFiles = Integer.parseInt(configured);
+            if (maxFiles < 1) throw new NumberFormatException();
+        } catch (NumberFormatException e) {
+            throw new IOException("EXPLAINIT_SEMANTIC_MAX_FILES must be a positive integer.", e);
+        }
+        if (project.getFiles().size() > maxFiles
             || project.getFiles().stream().mapToLong(IndexedFile::getSize).sum() > 16L * 1024 * 1024) {
             throw new IOException("Semantic retrieval exceeds the local project size limit.");
         }
