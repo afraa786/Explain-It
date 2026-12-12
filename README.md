@@ -75,8 +75,11 @@ and junctions are not entered.
 | `--project-timeout SECONDS` | 30 | Time limit per project |
 | `--json` | off | JSON only on standard output |
 
-Each project is limited to 20,000 files of up to 1 MB. Progress goes to standard
-error. A `SKIPPED` section (`skipped` in JSON) lists projects that timed out or
+Files over 1 MB and binary files are ignored: they are not read or counted.
+Each project is limited to 20,000 files; at the cap the scan of that project
+stops there, its counts are partial, and it is listed under `SKIPPED`.
+
+Progress goes to standard error. A `SKIPPED` section (`skipped` in JSON) lists projects that timed out or
 failed and any limit that was reached.
 
 ## Demo
