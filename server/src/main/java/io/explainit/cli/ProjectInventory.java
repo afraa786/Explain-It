@@ -4,6 +4,8 @@ import io.explainit.scan.ProjectScanProjectResult;
 import io.explainit.scan.ProjectScanResult;
 import io.explainit.util.FileScanResult;
 import io.explainit.util.FileTraversal;
+import io.explainit.util.FileTraversalIssue;
+import io.explainit.util.FileTraversalPolicy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -60,32 +62,36 @@ final class ProjectInventory {
     private static final Pattern REQUIREMENT = Pattern.compile("(?m)^\\s*([A-Za-z0-9_.-]+)");
     private static final Pattern GO_MODULE = Pattern.compile("(github\\.com/[\\w.-]+/[\\w.-]+)\\s+v");
     private static final Pattern PACKAGE_REFERENCE = Pattern.compile("PackageReference\\s+Include=\"([^\"]+)\"");
+    private static final Pattern PYPROJECT_DJANGO =
+        Pattern.compile("(?im)^\\s*django\\s*=|[\"']django(?![\\w-])");
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private ProjectInventory() { }
 
-    static Inventory of(Path root, ProjectScanResult result) {
-        List<Project> projects = new ArrayList<>();
+    static final String FILE_CAP = "File limit reached; some files were not examined.";
+
+    /** Inventory of one project root, including its sub-modules. */
+    static Project of(Path directory, String path, ProjectScanResult result, FileTraversalPolicy policy) {
+        String status = String.valueOf(result.getStatus());
+        String ecosystem = result.getProjects().isEmpty() ? "UNKNOWN"
+            : String.valueOf(result.getProjects().get(0).getEcosystem());
+        Map<String, Integer> languages = new TreeMap<>();
+        Map<String, Map<String, String>> found = new TreeMap<>();
+        List<String> problems = new ArrayList<>();
+        String django = inspect(directory, policy, languages, found, problems);
+        result.getProjects().forEach(scanned -> analyzers(scanned, found));
+        // The analyzer flags any "migrations" folder, so only the marker-based finding is kept.
+        found.values().forEach(items -> items.remove("Django Migrations"));
+        found.values().removeIf(Map::isEmpty);
+        if (django != null) put(found, "Tools|Django Migrations", django);
+        return new Project(String.valueOf(directory.getFileName()), path, status, ecosystem,
+            languages, found, problems);
+    }
+
+    static Inventory total(Path root, List<Project> projects) {
         Map<String, Integer> totals = new TreeMap<>();
         Map<String, Map<String, List<Use>>> aggregate = new TreeMap<>();
-        List<Path> extra = requirementsOnly(root, result);
-        List<Project> inspected = new ArrayList<>();
-        for (ProjectScanProjectResult scanned : result.getProjects()) {
-            inspected.add(project(root.resolve(scanned.getRelativePath()).normalize(), scanned.getName(),
-                scanned.getRelativePath(), String.valueOf(scanned.getStatus()),
-                String.valueOf(scanned.getEcosystem()), scanned, root, result, extra));
-        }
-        for (Path directory : extra) {
-            String name = directory.getFileName().toString();
-            inspected.add(project(directory, name, name, "REQUIREMENTS_ONLY", "PYTHON", null, root, result, extra));
-        }
-        for (Project project : inspected) {
-            if (project.languages().isEmpty() && project.technologies().isEmpty()) continue;
-            // A folder that only groups other projects has no files of its own, just analyzer echoes of theirs.
-            if (project.languages().isEmpty() && !extra.isEmpty() && project.path().equals(".")
-                && project.technologies().values().stream().flatMap(items -> items.values().stream())
-                    .allMatch(evidence -> evidence.startsWith("analyzer: "))) continue;
-            projects.add(project);
+        for (Project project : projects) {
             project.languages().forEach((name, count) -> totals.merge(name, count, Integer::sum));
             project.languages().forEach((name, count) -> add(aggregate, "Languages", name,
                 new Use(project.path(), count + " file(s)")));
@@ -100,36 +106,24 @@ final class ProjectInventory {
             .computeIfAbsent(name, k -> new ArrayList<>()).add(use);
     }
 
-    /** Folders holding only requirements.txt, which discovery does not treat as projects of their own. */
-    private static List<Path> requirementsOnly(Path root, ProjectScanResult result) {
-        List<Path> known = result.getProjects().stream()
-            .map(project -> root.resolve(project.getRelativePath()).normalize()).toList();
-        try (var entries = Files.list(root)) {
-            return entries.filter(path -> Files.isDirectory(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                && Files.isRegularFile(path.resolve("requirements.txt")) && !known.contains(path.normalize()))
-                .map(Path::normalize).sorted().toList();
-        } catch (java.io.IOException e) {
-            return List.of();
-        }
-    }
-
-    private static Project project(Path directory, String projectName, String projectPath, String status,
-                                   String ecosystem, ProjectScanProjectResult scanned, Path root,
-                                   ProjectScanResult result, List<Path> extra) {
-        Map<String, Integer> languages = new TreeMap<>();
-        Map<String, Map<String, String>> found = new TreeMap<>();
-        List<String> problems = new ArrayList<>();
+    /** Returns the evidence for Django migrations, or null when there is no Django marker or no folder. */
+    private static String inspect(Path directory, FileTraversalPolicy policy, Map<String, Integer> languages,
+                                  Map<String, Map<String, String>> found, List<String> problems) {
+        String marker = null;
+        String migrations = null;
         try {
-            List<Path> nested = java.util.stream.Stream.concat(result.getProjects().stream()
-                .map(other -> root.resolve(other.getRelativePath()).normalize()), extra.stream())
-                .filter(other -> !other.equals(directory) && other.startsWith(directory)).toList();
-            FileScanResult files = FileTraversal.defaults().scan(directory, nested);
+            FileScanResult files = new FileTraversal(policy).scan(directory);
+            if (files.getIssues().stream().anyMatch(issue ->
+                issue.getCode() == FileTraversalIssue.Code.MAX_FILES_REACHED)) problems.add(FILE_CAP);
             for (Path file : files.getFiles()) {
                 String relative = files.relativePath(file).replace('\\', '/');
                 String name = file.getFileName().toString();
                 String lower = name.toLowerCase(Locale.ROOT);
                 String language = LANGUAGES.get(lower.substring(lower.lastIndexOf('.') + 1));
-                if (language != null && lower.contains(".")) languages.merge(language, 1, Integer::sum);
+                if (language != null && lower.contains(".") && countable(files, file, policy)) {
+                    languages.merge(language, 1, Integer::sum);
+                }
+                if (marker == null && lower.equals("manage.py")) marker = relative;
                 if (lower.equals("dockerfile") || lower.startsWith("docker-compose.") || lower.equals("compose.yaml")) {
                     put(found, "Tools|Docker", relative);
                 }
@@ -144,19 +138,42 @@ final class ProjectInventory {
                     problems.add("Could not read " + relative);
                     continue;
                 }
+                if (marker == null && lower.equals("pyproject.toml") && PYPROJECT_DJANGO.matcher(content.get()).find()) {
+                    marker = relative + " (django)";
+                }
                 for (String dependency : dependencies(lower, content.get(), relative, problems)) {
+                    if (marker == null && lower.equals("requirements.txt") && dependency.equalsIgnoreCase("django")) {
+                        marker = relative + " (" + dependency + ")";
+                    }
                     for (String[] rule : DEPENDENCIES) {
                         if (matches(rule[0], dependency)) put(found, rule[1], relative + " (" + dependency + ")");
                     }
                 }
             }
+            migrations = files.getDirectories().stream()
+                .filter(path -> path.getFileName() != null
+                    && path.getFileName().toString().equalsIgnoreCase("migrations"))
+                .map(path -> files.relativePath(path).replace('\\', '/')).sorted().findFirst().orElse(null);
             workflows(directory, found);
-            if (files.isPartial()) problems.add("Some files could not be read.");
+            if (files.isPartial() && !problems.contains(FILE_CAP)) problems.add("Some files could not be read.");
         } catch (java.io.IOException | RuntimeException e) {
             problems.add("Project could not be inspected: " + e.getClass().getSimpleName());
         }
-        if (scanned != null) analyzers(scanned, found);
-        return new Project(projectName, projectPath, status, ecosystem, languages, found, problems);
+        return marker == null || migrations == null ? null : marker + ", " + migrations + "/";
+    }
+
+    /** Files over the size limit and binary files are not counted. Sensitive files are never opened. */
+    private static boolean countable(FileScanResult files, Path file, FileTraversalPolicy policy) {
+        try {
+            if (Files.size(file) > policy.getMaxTextFileBytes()) return false;
+            if (files.isSensitiveFile(file)) return true;
+            try (var stream = Files.newInputStream(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                for (byte value : stream.readNBytes(8000)) if (value == 0) return false;
+            }
+            return true;
+        } catch (java.io.IOException e) {
+            return false;
+        }
     }
 
     /** Adds what the existing analyzers detected and the manifest pass did not already show. */

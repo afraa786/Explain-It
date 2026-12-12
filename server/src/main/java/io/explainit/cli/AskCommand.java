@@ -33,10 +33,10 @@ public final class AskCommand implements Callable<Integer> {
     private final Supplier<QuestionAnswerer> answerer;
 
     public AskCommand() {
-        this(() -> new GroundedAnswerService(
+        this(() -> new io.explainit.qa.ProjectFactsAnswerer(new GroundedAnswerService(
             HybridEvidenceRetriever.create(new CodeIndexService()),
             InferenceProviders.chat(),
-            () -> LocalInferenceConfiguration.fromEnvironment().model()));
+            () -> LocalInferenceConfiguration.fromEnvironment().model())));
     }
 
     AskCommand(QuestionAnswerer answerer) {

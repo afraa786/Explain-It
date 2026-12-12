@@ -167,12 +167,13 @@ class AskCommandTest {
 
             Files.writeString(root.resolve("src/AuthService.java"), "class AuthService { void changed() {} }\n");
             StringWriter staleOutput = new StringWriter();
-            assertEquals(1, cli(service(inference), staleOutput, new StringWriter())
+            assertEquals(0, cli(service(inference), staleOutput, new StringWriter())
                 .execute("ask", "--project", root.toString(), "How do Login and AuthService handle login?"));
             JsonNode lastRequest = new ObjectMapper().readTree(prompt.get());
             String evidence = lastRequest.path("messages").get(1).path("content").stringValue();
             assertFalse(evidence.contains("src/AuthService.java:1-3"));
-            assertTrue(staleOutput.toString().contains("Could not produce a verified answer"));
+            assertFalse(staleOutput.toString().contains("Confirmed source: class AuthService"));
+            assertTrue(staleOutput.toString().contains("1 statement could not be verified and was left out."));
         } finally {
             server.stop(0);
         }

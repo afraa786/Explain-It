@@ -32,6 +32,16 @@ public final class ScanCommand implements Callable<Integer> {
     @picocli.CommandLine.Option(names = "--json", description = "Print the technology inventory as JSON only.")
     private boolean json;
 
+    @picocli.CommandLine.Option(names = "--max-depth", description = "Folder levels to search (default: 4).")
+    private int maxDepth = io.explainit.discovery.ProjectRootFinder.DEFAULT_DEPTH;
+
+    @picocli.CommandLine.Option(names = "--max-projects", description = "Projects to scan at most (default: 50).")
+    private int maxProjects = io.explainit.discovery.ProjectRootFinder.DEFAULT_PROJECTS;
+
+    @picocli.CommandLine.Option(names = "--project-timeout", paramLabel = "SECONDS",
+        description = "Time limit for each project (default: 30).")
+    private int projectTimeout = 30;
+
     @Spec
     private picocli.CommandLine.Model.CommandSpec spec;
 
@@ -73,15 +83,22 @@ public final class ScanCommand implements Callable<Integer> {
             return 2;
         }
 
+        if (maxDepth < 0 || maxProjects < 1 || projectTimeout < 1) {
+            err.println("ERROR: --max-depth must be 0 or more; --max-projects and --project-timeout at least 1.");
+            return 2;
+        }
         if (!json) out.printf("Scanning: %s%n", normalized);
-        final ProjectScanResult result;
+        java.time.Duration timeout = java.time.Duration.ofSeconds(projectTimeout);
+        final BoundedScan.Outcome outcome;
         try {
-            result = scanService.scan(normalized);
+            outcome = BoundedScan.run(normalized, maxDepth, maxProjects, timeout,
+                scanService::scan, BoundedScan.analyzer(timeout), err);
         } catch (RuntimeException e) {
             err.printf("ERROR: Scan failed: %s%n",
                 e.getMessage() == null ? "Unexpected scan error." : e.getMessage());
             return 1;
         }
+        ProjectScanResult result = outcome.result();
 
         ProjectScanSummary summary = result.getSummary();
         boolean allFailed = summary.getAnalyzableCount() > 0
@@ -94,15 +111,25 @@ public final class ScanCommand implements Callable<Integer> {
                 return 1;
             }
         }
-        ProjectInventory.Inventory inventory = ProjectInventory.of(normalized, result);
+        ProjectInventory.Inventory inventory = outcome.inventory();
         if (json) {
+            java.util.Map<String, Object> document = new java.util.LinkedHashMap<>();
+            document.put("root", inventory.root());
+            document.put("projects", inventory.projects());
+            document.put("languages", inventory.languages());
+            document.put("technologies", inventory.technologies());
+            document.put("skipped", outcome.skipped());
             out.println(new tools.jackson.databind.ObjectMapper().writerWithDefaultPrettyPrinter()
-                .writeValueAsString(inventory));
+                .writeValueAsString(document));
             out.flush();
             return allFailed || result.getStatus() == ProjectScanStatus.FAILED ? 1 : 0;
         }
         printResult(result, out);
         printInventory(inventory, out);
+        if (!outcome.skipped().isEmpty()) {
+            out.printf("%nSKIPPED%n");
+            outcome.skipped().forEach(line -> out.println("  " + line));
+        }
         if (allFailed) {
             out.println("All analyzable projects failed; the previous scan cache was preserved.");
             return 1;

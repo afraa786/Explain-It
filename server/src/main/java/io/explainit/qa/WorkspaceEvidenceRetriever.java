@@ -1,7 +1,6 @@
 package io.explainit.qa;
 
-import io.explainit.discovery.DiscoveredProject;
-import io.explainit.discovery.ProjectDiscoveryService;
+import io.explainit.discovery.ProjectRootFinder;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -18,26 +17,17 @@ public final class WorkspaceEvidenceRetriever implements EvidenceRetriever {
     private final Function<Path, List<String>> projects;
 
     public WorkspaceEvidenceRetriever(EvidenceRetriever delegate) {
-        this(delegate, root -> java.util.stream.Stream.concat(
-            new ProjectDiscoveryService().discover(root).getProjects().stream()
-                .filter(DiscoveredProject::isAnalyzable).map(DiscoveredProject::getRelativePath),
-            indexedFolders(root).stream()).distinct().toList());
+        this(delegate, root -> ProjectRootFinder.find(root, ProjectRootFinder.DEFAULT_DEPTH,
+                ProjectRootFinder.DEFAULT_PROJECTS).roots().stream()
+            .map(path -> {
+                String relative = root.toAbsolutePath().normalize().relativize(path).toString().replace('\\', '/');
+                return relative.isEmpty() ? "." : relative;
+            }).toList());
     }
 
     WorkspaceEvidenceRetriever(EvidenceRetriever delegate, Function<Path, List<String>> projects) {
         this.delegate = delegate;
         this.projects = projects;
-    }
-
-    /** Child folders indexed on their own, including ones discovery does not call a project. */
-    private static List<String> indexedFolders(Path root) {
-        try (var entries = java.nio.file.Files.list(root)) {
-            return entries.filter(path -> java.nio.file.Files.isRegularFile(
-                    path.resolve(".explainit").resolve("code-index.sqlite")))
-                .map(path -> path.getFileName().toString()).sorted().toList();
-        } catch (IOException e) {
-            return List.of();
-        }
     }
 
     @Override

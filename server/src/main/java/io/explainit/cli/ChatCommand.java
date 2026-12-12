@@ -37,10 +37,10 @@ public final class ChatCommand implements Callable<Integer> {
     private final Reader input;
 
     public ChatCommand() {
-        this(() -> new GroundedAnswerService(
+        this(() -> new io.explainit.qa.ProjectFactsAnswerer(new GroundedAnswerService(
             new WorkspaceEvidenceRetriever(HybridEvidenceRetriever.create(new CodeIndexService())),
             InferenceProviders.chat(),
-            () -> LocalInferenceConfiguration.fromEnvironment().model()), new InputStreamReader(System.in));
+            () -> LocalInferenceConfiguration.fromEnvironment().model())), new InputStreamReader(System.in));
     }
 
     ChatCommand(Supplier<QuestionAnswerer> answerer, Reader input) {

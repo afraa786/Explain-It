@@ -366,6 +366,50 @@ class GroundedAnswerServiceTest {
         assertTrue(result.text().contains("response budget"));
     }
 
+    @Test
+    void keepsOnlyStatementsThatPassAndSaysHowManyWereLeftOut() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(
+            "{\"insufficient_evidence\":false,\"statements\":["
+                + "{\"kind\":\"inference\",\"text\":\"The login code is present.\",\"citations\":[\"E1\"]},"
+                + "{\"kind\":\"inference\",\"text\":\"The REST layer is present.\",\"citations\":[\"E1\"]}]}");
+        var result = service(inference, List.of(snippet)).answer(Path.of("."), "login");
+        assertEquals(QuestionAnswerer.Status.ANSWERED, result.status());
+        assertTrue(result.text().contains("The login code is present."));
+        assertFalse(result.text().contains("REST"));
+        assertTrue(result.text().contains("1 statement could not be verified and was left out."));
+        verify(inference, never()).completeJson(eq("small"), anyList(), eq(0.3));
+    }
+
+    @Test
+    void retriesOnceThenFallsBackWhenEveryStatementFails() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        String bad = "{\"insufficient_evidence\":false,\"statements\":["
+            + "{\"kind\":\"inference\",\"text\":\"The REST layer is present.\",\"citations\":[\"E1\"]},"
+            + "{\"kind\":\"inference\",\"text\":\"The Kafka queue is present.\",\"citations\":[\"E1\"]}]}";
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(bad);
+        doReturn(bad).when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        var result = service(inference, List.of(snippet)).answer(Path.of("."), "login");
+        assertEquals(QuestionAnswerer.Status.REJECTED, result.status());
+        assertTrue(result.text().contains("Unverified evidence"));
+        verify(inference, times(1)).completeJson(eq("small"), anyList(), eq(0.3));
+    }
+
+    @Test
+    void promptHasNoCopyableExampleSentence() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        when(inference.completeJson(eq("small"), anyList())).thenReturn("{}");
+        doReturn("{}").when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        service(inference, List.of(snippet)).answer(Path.of("."), "login");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<LocalInference.Message>> sent = ArgumentCaptor.forClass(List.class);
+        verify(inference).completeJson(eq("small"), sent.capture());
+        String system = sent.getValue().get(0).content();
+        assertTrue(system.contains("\"text\":string"));
+        assertFalse(system.matches("(?s).*\"text\":\"[^\"]+\".*"));
+        assertFalse(system.contains("OrderService"));
+    }
+
     private QuestionAnswerer service(LocalInference inference, List<EvidenceRetriever.Snippet> snippets) {
         EvidenceRetriever retriever = (path, question) -> new EvidenceRetriever.Result(snippets, List.of());
         return new GroundedAnswerService(retriever, inference, () -> "small");

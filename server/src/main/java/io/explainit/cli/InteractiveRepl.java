@@ -78,9 +78,9 @@ final class InteractiveRepl {
     static InteractiveRepl create(Reader input, PrintWriter out, PrintWriter err) {
         CodeIndexService index = new CodeIndexService();
         HybridEvidenceRetriever retriever = HybridEvidenceRetriever.create(index);
-        QuestionAnswerer answerer = new GroundedAnswerService(
+        QuestionAnswerer answerer = new io.explainit.qa.ProjectFactsAnswerer(new GroundedAnswerService(
             retriever, InferenceProviders.chat(),
-            () -> LocalInferenceConfiguration.fromEnvironment().model());
+            () -> LocalInferenceConfiguration.fromEnvironment().model()));
         return new InteractiveRepl(input, out, err, Path.of("."), index,
             new ProjectDiscoveryService(), answerer, new DoctorCommand(), true,
             EmbeddingGenerationService::create, () -> retriever.status(Path.of(".")));

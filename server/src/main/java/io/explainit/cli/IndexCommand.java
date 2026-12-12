@@ -56,6 +56,28 @@ public final class IndexCommand implements Callable<Integer> {
             err.println("ERROR: Index directory does not exist or is not a directory.");
             return 2;
         }
+        java.util.List<Path> roots = io.explainit.discovery.ProjectRootFinder.find(root,
+            io.explainit.discovery.ProjectRootFinder.DEFAULT_DEPTH,
+            io.explainit.discovery.ProjectRootFinder.DEFAULT_PROJECTS).roots();
+        if (roots.isEmpty() || roots.contains(root)) return indexOne(root, out, err);
+        java.util.List<String> failed = new java.util.ArrayList<>();
+        for (Path project : roots) {
+            try {
+                if (indexOne(project, out, err) != 0) failed.add(root.relativize(project) + ": see messages above");
+            } catch (RuntimeException e) {
+                failed.add(root.relativize(project) + ": " + e.getClass().getSimpleName());
+            }
+            if (Thread.currentThread().isInterrupted()) return 130;
+        }
+        out.printf("Folder summary: %d project(s), %d failed%n", roots.size(), failed.size());
+        failed.forEach(line -> out.println("  Failed: " + line));
+        if (failed.isEmpty()) return 0;
+        out.println("Index status: PARTIAL (the other projects were indexed and can be used)");
+        return 1;
+    }
+
+    private int indexOne(Path root, PrintWriter out, PrintWriter err) {
+        boolean partialFails = !root.equals(directory.toAbsolutePath().normalize());
         out.printf("Indexing: %s%n", root);
         CodeIndexResult result = service.index(root);
         out.printf("Index status: %s%n", result.getStatus());
@@ -101,7 +123,8 @@ public final class IndexCommand implements Callable<Integer> {
             || result.getProjects().stream().anyMatch(project -> project.getStatus() == CodeIndexStatus.FAILED);
         if (result.getStatus() != CodeIndexStatus.COMPLETE) {
             out.println("Semantic indexing skipped: the code index is incomplete; previous embeddings were preserved.");
-            return failed || retryEmbeddings ? 1 : 0;
+            return failed || retryEmbeddings || result.getStatus() == CodeIndexStatus.PARTIAL && partialFails
+                ? 1 : 0;
         }
         int semanticFailures = 0;
         int chunks = 0;

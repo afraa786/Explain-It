@@ -148,6 +148,13 @@ public final class FileTraversal {
                         continue;
                     }
 
+                    if (attributes.isDirectory() && attributes.isOther()) {
+                        addIssue(issues, root, entry, FileTraversalIssue.Code.SYMBOLIC_LINK_SKIPPED,
+                            "Junctions are not traversed.");
+                        partial = true;
+                        continue;
+                    }
+
                     Path relative = root.relativize(normalized);
                     if (attributes.isDirectory()) {
                         if (policy.isExcludedDirectory(relative) || isExcludedSubtree(normalized, boundaries)) {
@@ -258,7 +265,8 @@ public final class FileTraversal {
     }
 
     private boolean expired(long startedAt) {
-        return ticker.getAsLong() - startedAt >= policy.getMaxDuration().toNanos();
+        return Thread.currentThread().isInterrupted()
+            || ticker.getAsLong() - startedAt >= policy.getMaxDuration().toNanos();
     }
 
     private void addIssue(
