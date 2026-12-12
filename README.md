@@ -4,13 +4,15 @@
 
 ## Install the terminal CLI
 
+Explain-It is distributed under the MIT License; see [LICENSE](LICENSE).
+
 The CLI requires Node.js 18 or newer and Java 17 or newer. After this package
-is published, install it with `npm install -g @afraa786/explainit`. For an unpublished
+is published, install it with `npm install -g @appu_chippo/explainit`. For an unpublished
 local build, use `npm pack` from the repository root, then install the resulting
 archive with `npm install -g .\afraa786-explainit-0.1.0.tgz` (use `./` on macOS/Linux).
 The archive includes the Java CLI and runtime dependencies; installed users do
 not need Maven or a source checkout. npm creates the Windows `.cmd` and
-PowerShell launchers. Uninstall with `npm uninstall -g @afraa786/explainit`.
+PowerShell launchers. Uninstall with `npm uninstall -g @appu_chippo/explainit`.
 
 From a supported project root, run `explainit` for the interactive assistant or
 use `explainit --help`, `explainit version`, `explainit doctor`,
@@ -43,6 +45,44 @@ The Maven project version in `server/pom.xml` is authoritative. After changing
 it, run `npm run sync-version` to update the required npm manifest version;
 the package build rejects mismatches. The CLI and Maven artifact metadata use
 the same Maven version.
+
+## Local dashboard
+
+The React dashboard is optional and separate from the ZIP upload analyzer and
+the CLI. It reads one project's last complete CLI index; it does not start
+indexing, access cloud chat, or maintain question history. Search rechecks
+source hashes; displayed index metadata may be stale until reindexing.
+
+The dashboard API is disabled unless both `EXPLAINIT_DASHBOARD_PROJECT` and
+`EXPLAINIT_DASHBOARD_TOKEN` are set. Use a unique random token of at least 32
+characters; it is held in the browser's page memory, not browser storage. Bind
+the Java server to loopback and use the local frontend only. This is not a
+multi-user or hosted dashboard; do not expose its API or token publicly.
+
+Example in separate PowerShell terminals (replace the project path):
+
+```powershell
+# From the repository root, build the unpublished CLI and index your project.
+npm run build
+node .\bin\explainit.js index "C:\path\to\project"
+
+# In a second terminal:
+$env:EXPLAINIT_DASHBOARD_PROJECT = "C:\path\to\project"
+$env:EXPLAINIT_DASHBOARD_TOKEN = Read-Host "Enter a unique random token (32+ characters)"
+Set-Location server
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1"
+
+# In a third terminal:
+Set-Location client
+npm ci
+node .\node_modules\vite\bin\vite.js --host=localhost --port=5173 --strictPort
+```
+
+Open `http://localhost:5173`, select Dashboard, and enter the same token.
+For local Q&A, start Ollama and configure `EXPLAINIT_MODEL` in the server
+terminal before starting it. Questions use local inference only. The ZIP
+analyzer still uses `VITE_API_URL` or its original local backend default and
+uploads the selected archive to that server.
 
 ## Terminal technology profile
 

@@ -1,8 +1,8 @@
 {
-  "name": "@afraa786/explainit",
+  "name": "@appu_chippo/explainit",
   "version": "0.1.0",
   "description": "Local developer intelligence CLI powered by Java and Ollama",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/afraa786/Explain-It.git"

@@ -85,7 +85,7 @@ test('executable reports an invalid JAVA_HOME in a separate process', () => {
 
 test('scoped package keeps the executable and Maven controls its version', () => {
   const pom = fs.readFileSync(path.join(__dirname, '..', 'server', 'pom.xml'), 'utf8');
-  assert.equal(manifest.name, '@afraa786/explainit');
+  assert.equal(manifest.name, '@appu_chippo/explainit');
   assert.equal(manifest.bin.explainit, 'bin/explainit.js');
   assert.equal(projectVersion(pom), manifest.version);
   assert.doesNotThrow(() => assertVersionMatches(pom, manifest));

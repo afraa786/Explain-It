@@ -8,6 +8,7 @@ import io.explainit.inference.OllamaClient;
 import io.explainit.qa.GroundedAnswerService;
 import io.explainit.qa.HybridEvidenceRetriever;
 import io.explainit.qa.IndexEvidenceRetriever;
+import io.explainit.qa.QuestionAnswerer;
 import jakarta.servlet.http.HttpServletRequest;
 import java.io.IOException;
 import java.net.InetAddress;
@@ -16,6 +17,8 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -31,11 +34,20 @@ import tools.jackson.databind.ObjectMapper;
 public final class DashboardController {
     private final String project;
     private final String token;
+    private final Supplier<QuestionAnswerer> answerer;
 
+    @Autowired
     public DashboardController(@Value("${EXPLAINIT_DASHBOARD_PROJECT:}") String project,
                                @Value("${EXPLAINIT_DASHBOARD_TOKEN:}") String token) {
+        this(project, token, () -> new GroundedAnswerService(
+            HybridEvidenceRetriever.create(new CodeIndexService()), new OllamaClient(),
+            () -> LocalInferenceConfiguration.fromEnvironment().model()));
+    }
+
+    DashboardController(String project, String token, Supplier<QuestionAnswerer> answerer) {
         this.project = project;
         this.token = token;
+        this.answerer = answerer;
     }
 
     public record Query(String question) { }
@@ -101,11 +113,8 @@ public final class DashboardController {
         if (!authorized(request)) return denied();
         try {
             Query query = readQuery(request);
-            CodeIndexService index = new CodeIndexService();
-            var answerer = new GroundedAnswerService(HybridEvidenceRetriever.create(index), new OllamaClient(),
-                () -> LocalInferenceConfiguration.fromEnvironment().model());
             return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-                .body(answerer.answer(Path.of(project), query.question(), List.of()));
+                .body(answerer.get().answer(Path.of(project), query.question(), List.of()));
         } catch (InferenceException e) {
             return failure(HttpStatus.SERVICE_UNAVAILABLE, "Local inference unavailable: " + e.getMessage());
         } catch (IOException | IllegalArgumentException | SecurityException e) {
