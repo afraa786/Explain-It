@@ -17,8 +17,9 @@ final class ModelRewrite {
     private static final int MAX_FACT_BYTES = 3800;
     private static final String SYSTEM = """
         Rewrite the facts as 3 to 5 short plain sentences for a developer. Use only what the facts
-        say. Name no language, framework, technology or class that the facts do not name. No lists,
-        no headings, no file paths, no line numbers.""";
+        say. Name no language, framework, technology or class that the facts do not name. Start every
+        sentence with "The", "It" or "This". No preamble, no lists, no headings, no file paths, no line
+        numbers.""";
     private static final Pattern NAME = Pattern.compile(
         "(?<![\\w$])(?:[A-Z][\\w$]*|[a-z][\\w$]*[A-Z][\\w$]*)(?![\\w$])");
     private static final Pattern TECHNOLOGY = Pattern.compile("(?i)(?<![\\w$])(java|javascript|typescript|python"
@@ -32,19 +33,64 @@ final class ModelRewrite {
 
     private ModelRewrite() { }
 
-    /** The sentences, or null if the model is unavailable, too slow or adds something of its own. */
-    static String of(String facts, LocalInference model, String name) throws InterruptedException {
-        byte[] bytes = facts.getBytes(StandardCharsets.UTF_8);
-        String shortened = bytes.length <= MAX_FACT_BYTES ? facts
-            : facts.substring(0, Math.min(facts.length(), MAX_FACT_BYTES * facts.length() / bytes.length));
-        try {
-            String accepted = accept(model.complete(name, List.of(
-                new LocalInference.Message(LocalInference.Role.SYSTEM, SYSTEM),
-                new LocalInference.Message(LocalInference.Role.USER, shortened))), facts);
-            return accepted != null && adds(accepted, facts) ? accepted : null;
-        } catch (InferenceException | IllegalArgumentException e) {
-            return null;
+    /** @param summary the accepted sentences or null; {@code status} says in a few words what happened */
+    record Outcome(String summary, String status) {
+        static Outcome skipped(String why) {
+            return new Outcome(null, "skipped: " + why);
         }
+    }
+
+    /** More than this cannot be summarized fairly by cutting it short. */
+    private static final int TOO_LARGE = 4 * MAX_FACT_BYTES;
+
+    static Outcome of(String facts, LocalInference model, String name, java.time.Duration limit)
+        throws InterruptedException {
+        // The list of sources is for the reader; it says nothing the model should repeat.
+        int sources = facts.indexOf("\n\n" + AnswerLayout.SOURCES);
+        String body = sources < 0 ? facts : facts.substring(0, sources);
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > TOO_LARGE) return Outcome.skipped("too large");
+        String shortened = bytes.length <= MAX_FACT_BYTES ? body
+            : body.substring(0, Math.min(body.length(), MAX_FACT_BYTES * body.length() / bytes.length));
+        String reply;
+        try {
+            reply = model.complete(name, List.of(
+                new LocalInference.Message(LocalInference.Role.SYSTEM, SYSTEM),
+                new LocalInference.Message(LocalInference.Role.USER, shortened)));
+        } catch (InferenceException e) {
+            return Outcome.skipped(switch (e.reason()) {
+                case TIMEOUT -> "timed out after " + limit.toSeconds() + "s";
+                case CONTEXT_LIMIT -> "too large";
+                default -> "model unavailable";
+            });
+        } catch (IllegalArgumentException e) {
+            return Outcome.skipped("model unavailable");
+        }
+        String accepted = accept(reply, facts);
+        if (accepted == null) return Outcome.skipped("rejected (" + refusal(reply, facts) + ")");
+        return adds(accepted, facts) ? new Outcome(accepted, "added")
+            : Outcome.skipped("rejected (only repeats the facts)");
+    }
+
+    /** Why {@link #accept} said no, in the order it checks. */
+    private static String refusal(String reply, String facts) {
+        String text = reply == null ? "" : reply.replaceAll("\\p{Cntrl}+", " ").strip();
+        if (text.isEmpty()) return "empty reply";
+        if (text.length() > 1200 || text.split("(?<=[.!?])\\s+").length > 5) return "reply too long";
+        if (!text.matches(".*[.!?]$")) return "unfinished sentence";
+        String known = facts.toLowerCase(Locale.ROOT);
+        Matcher technology = TECHNOLOGY.matcher(text);
+        while (technology.find()) {
+            if (!Pattern.compile("(?<![a-z])" + technology.group().toLowerCase(Locale.ROOT) + "(?![a-z])")
+                .matcher(known).find()) return "mentions technology not in the facts: " + technology.group();
+        }
+        Matcher names = NAME.matcher(text);
+        while (names.find()) {
+            if (!PLAIN.contains(names.group()) && !known.contains(names.group().toLowerCase(Locale.ROOT))) {
+                return "names something not in the facts: " + names.group();
+            }
+        }
+        return "not accepted";
     }
 
     /** Words that only join names, as in "A uses B". */

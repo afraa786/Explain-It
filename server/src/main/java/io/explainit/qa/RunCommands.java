@@ -38,14 +38,14 @@ public final class RunCommands {
             python(directory, prefix, commands);
             go(directory, prefix, commands);
             cargo(directory, prefix, commands);
+            others(directory, prefix, commands);
             if (commands.isEmpty()) continue;
             found = true;
             text.append('\n').append(module.isEmpty() ? "In the folder itself:" : "In " + module + " (cd " + module + "):");
             commands.forEach(command -> text.append("\n  ").append(command));
         }
-        return found ? text.toString() : "How to run this is unknown: no manifest (package.json, pom.xml, "
-            + "build.gradle, requirements.txt, pyproject.toml, go.mod, Cargo.toml) or Python start file was found in "
-            + folder.toAbsolutePath().normalize() + ".";
+        return found ? text.toString() : "How to run this is unknown: no build manifest or start script was "
+            + "found in " + folder.toAbsolutePath().normalize() + ".";
     }
 
     private static void node(Path directory, String prefix, List<String> commands) throws IOException {
@@ -135,6 +135,16 @@ public final class RunCommands {
         } else if (!lines(directory, "pyproject.toml").isEmpty()) {
             commands.add("pip install .  " + cite(prefix + "pyproject.toml", 1));
         }
+        boolean section = false;
+        List<String> project = lines(directory, "pyproject.toml");
+        for (int i = 0; i < project.size(); i++) {
+            String line = project.get(i).strip();
+            if (line.startsWith("[")) section = line.matches("\\[(project|tool\\.poetry)\\.scripts]");
+            Matcher script = Pattern.compile("^([\\w.-]+)\\s*=\\s*[\"'][\\w.]+:\\w+[\"']").matcher(line);
+            if (section && script.find()) {
+                commands.add(script.group(1) + "  (installed command)  " + cite(prefix + "pyproject.toml", i + 1));
+            }
+        }
         if (!Files.isDirectory(directory)) return;
         List<Path> scripts;
         try (var entries = Files.list(directory)) {
@@ -143,8 +153,19 @@ public final class RunCommands {
         for (Path script : scripts) {
             String name = script.getFileName().toString();
             List<String> lines = lines(directory, name);
-            int main = lineWith(lines, "__name__");
-            if (main > 0 && lines.get(main - 1).contains("__main__")) {
+            // Flask(__name__) comes before the start guard, so both words are needed on one line.
+            int main = 0;
+            for (int i = 0; i < lines.size() && main == 0; i++) {
+                if (lines.get(i).contains("__name__") && lines.get(i).contains("__main__")) main = i + 1;
+            }
+            if (name.equals("manage.py") && lineWith(lines, "django") > 0) {
+                commands.add("python manage.py runserver  " + cite(prefix + name, lineWith(lines, "django")));
+            } else if (lineWith(lines, "= FastAPI(") > 0
+                && lines(directory, "requirements.txt").stream().anyMatch(line -> line.startsWith("uvicorn"))) {
+                String app = lines.get(lineWith(lines, "= FastAPI(") - 1).split("=")[0].strip();
+                commands.add("uvicorn " + name.replace(".py", "") + ":" + app + "  " + cite(prefix + name,
+                    lineWith(lines, "= FastAPI(")));
+            } else if (main > 0) {
                 commands.add("python " + name + "  " + cite(prefix + name, main));
             }
         }
@@ -164,6 +185,46 @@ public final class RunCommands {
         commands.add("cargo test  " + cite(prefix + "Cargo.toml", 1));
         int main = lineWith(lines(directory.resolve("src"), "main.rs"), "fn main(");
         if (main > 0) commands.add("cargo run  " + cite(prefix + "src/main.rs", main));
+    }
+
+    /** .NET, PHP, Ruby, Dart, CMake and Make, each only when its file is there. */
+    private static void others(Path directory, String prefix, List<String> commands) throws IOException {
+        if (Files.isDirectory(directory)) {
+            try (var entries = Files.list(directory)) {
+                Path project = entries.filter(path -> path.toString().endsWith(".csproj")).sorted().findFirst()
+                    .orElse(null);
+                if (project != null) {
+                    String name = project.getFileName().toString();
+                    List<String> lines = lines(directory, name);
+                    commands.add("dotnet build  " + cite(prefix + name, 1));
+                    int runs = Math.max(lineWith(lines, "<OutputType>Exe"), lineWith(lines, "Microsoft.NET.Sdk.Web"));
+                    if (runs > 0) commands.add("dotnet run  " + cite(prefix + name, runs));
+                }
+            }
+        }
+        if (!lines(directory, "composer.json").isEmpty()) {
+            commands.add("composer install  " + cite(prefix + "composer.json", 1));
+            if (!lines(directory, "artisan").isEmpty()) commands.add("php artisan serve  " + cite(prefix + "artisan", 1));
+        }
+        if (!lines(directory, "Gemfile").isEmpty()) {
+            commands.add("bundle install  " + cite(prefix + "Gemfile", 1));
+            if (!lines(directory.resolve("config"), "application.rb").isEmpty()) {
+                commands.add("bin/rails server  " + cite(prefix + "config/application.rb", 1));
+            }
+        }
+        List<String> pubspec = lines(directory, "pubspec.yaml");
+        if (!pubspec.isEmpty()) {
+            int flutter = lineWith(pubspec, "flutter:");
+            String tool = flutter > 0 ? "flutter" : "dart";
+            commands.add(tool + " pub get  " + cite(prefix + "pubspec.yaml", 1));
+            if (flutter > 0) commands.add("flutter run  " + cite(prefix + "pubspec.yaml", flutter));
+        }
+        if (!lines(directory, "CMakeLists.txt").isEmpty()) {
+            commands.add("cmake -S . -B build  " + cite(prefix + "CMakeLists.txt", 1));
+            commands.add("cmake --build build  " + cite(prefix + "CMakeLists.txt", 1));
+        } else if (!lines(directory, "Makefile").isEmpty()) {
+            commands.add("make  " + cite(prefix + "Makefile", 1));
+        }
     }
 
     private static List<String> lines(Path directory, String name) throws IOException {

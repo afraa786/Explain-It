@@ -83,7 +83,7 @@ class ProjectMapAnswersTest {
         for (String question : List.of("what is the main logic written", "what is the architecture used",
             "what does this project do")) {
             String text = reply(question);
-            assertTrue(text.matches("(?s).*Key parts\n  Services +OrderService, .*"), text);
+            assertTrue(text.matches("(?s).*Key parts\n  does the work: +OrderService, .*"), text);
             assertTrue(text.contains("src/main/java/shop/OrderService.java:3"), text);
             assertTrue(text.contains("Sells apples"), text);
         }
@@ -96,7 +96,7 @@ class ProjectMapAnswersTest {
         String explained = reply("explain OrderService");
         assertTrue(explained.contains("Key methods\n  placeOrder"), explained);
         assertTrue(explained.matches("(?s).*ShopApplication +-> OrderService.*"), explained);
-        assertTrue(reply("what does OrderService do").contains("It declares 2 method(s)."));
+        assertTrue(reply("what does OrderService do").contains("It declares 2 functions."));
         assertTrue(reply("explain PaymentGateway").contains("No source file or class named PaymentGateway"));
     }
 
@@ -104,8 +104,7 @@ class ProjectMapAnswersTest {
     void anythingElseStillGetsACitedAnswer() throws Exception {
         assertTrue(reply("apples").contains("README.md:3"));
         String unknown = reply("why is the zebra purple");
-        assertTrue(unknown.contains("Nothing in the files matches"), unknown);
-        assertTrue(unknown.matches("(?s).*Key parts\n  Services +OrderService, .*"), unknown);
+        assertTrue(unknown.startsWith("I am not sure what you mean. Do you mean:"), unknown);
     }
 
     @Test
@@ -145,11 +144,14 @@ class ProjectMapAnswersTest {
         assertNull(ModelRewrite.accept("One. Two. Three. Four. Five. Six.", facts));
         LocalInference ollama = mock(LocalInference.class);
         when(ollama.complete(any(), any())).thenReturn("The OrderService places orders.");
-        assertEquals("The OrderService places orders.", ModelRewrite.of(facts, ollama, "small"));
+        assertEquals("The OrderService places orders.",
+            ModelRewrite.of(facts, ollama, "small", java.time.Duration.ofSeconds(5)).summary());
         when(ollama.complete(any(), any())).thenThrow(
             new io.explainit.inference.InferenceException(
                 io.explainit.inference.InferenceException.Reason.TIMEOUT, "slow"));
-        assertNull(ModelRewrite.of(facts, ollama, "small"));
+        ModelRewrite.Outcome late = ModelRewrite.of(facts, ollama, "small", java.time.Duration.ofSeconds(5));
+        assertNull(late.summary());
+        assertEquals("skipped: timed out after 5s", late.status());
     }
 
     @Test
@@ -189,7 +191,7 @@ class ProjectMapAnswersTest {
         assertTrue(text.contains("Services: OrderService exposes placeOrder"), text);
         assertTrue(text.contains("Flow: OrderService -> Price [2]."), text);
         assertTrue(text.contains("\nKey parts\n"), text);
-        assertTrue(text.matches("(?s).*How it fits together\n  OrderService +-> Price +\\[2\\].*"), text);
+        assertFalse(text.contains("How it fits together"), "one link is said once: " + text);
         assertTrue(text.contains(AnswerLayout.SOURCES + "\n  [1] README.md:3\n  [2] src/main/java/shop/OrderService.java:3,4"),
             text);
         assertFalse(text.substring(0, text.indexOf(AnswerLayout.SOURCES)).contains("src/main/"), text);
@@ -201,7 +203,7 @@ class ProjectMapAnswersTest {
     @Test
     void entryPointsUseTheSameLayout() throws Exception {
         String text = reply("what are the entry points");
-        assertTrue(text.startsWith("Entry points, as written in the project files."), text);
+        assertTrue(text.startsWith("Where execution starts, read from the project files."), text);
         assertTrue(text.matches("(?s).*ShopApplication.java +public static void main.*\\[1\\].*"), text);
         assertTrue(text.contains(AnswerLayout.SOURCES + "\n  [1] src/main/java/shop/ShopApplication.java:4"), text);
     }
@@ -212,7 +214,7 @@ class ProjectMapAnswersTest {
             + "    void b() {\n    }\n}\n");
         List<List<String>> rows = CodeViews.keyParts(ProjectMap.load(root));
         assertEquals(1, rows.size(), rows.toString());
-        assertEquals("Services", rows.get(0).get(0));
+        assertEquals("does the work:", rows.get(0).get(0));
         assertTrue(rows.get(0).get(1).contains("Price"), rows.toString());
         assertFalse(rows.get(0).get(1).contains("Loner"), rows.toString());
         assertFalse(reply("what is the main logic written").contains("Other"));
@@ -232,6 +234,37 @@ class ProjectMapAnswersTest {
         String facts = "Sells apples.\nHow it fits together\n  OrderService   -> Price   [2]";
         assertFalse(ModelRewrite.adds("OrderService uses Price. Sells apples.", facts));
         assertTrue(ModelRewrite.adds("OrderService uses Price. Orders are priced before apples are sold.", facts));
+    }
+
+    @Test
+    void codeLinesKeepTheCharactersMarkdownWouldEat() throws Exception {
+        write("main.py", "def run(**kwargs):\n    pass\n\nif __name__ == \"__main__\":\n    run()\n");
+        String text = reply("what are the entry points");
+        assertTrue(text.contains("if __name__ == \"__main__\":"), text);
+        assertEquals("__init__ stays", AnswerLayout.plain("__init__ stays"));
+    }
+
+    @Test
+    void entryPointsNameTheStartFilesNotOnlyScripts(@TempDir Path app) throws Exception {
+        Files.createDirectories(app.resolve("src"));
+        Files.writeString(app.resolve("package.json"), "{\n  \"scripts\": {\n    \"dev\": \"vite\"\n  }\n}\n");
+        Files.writeString(app.resolve("src/main.jsx"),
+            "import { createRoot } from 'react-dom/client';\ncreateRoot(el).render(1);\n");
+        String text = answers().reply(app, "what are the entry points");
+        assertTrue(text.matches("(?s).*src/main.jsx +createRoot\\(el\\).*"), text);
+        assertFalse(text.contains("vite"), text);
+    }
+
+    @Test
+    void aFolderOfProjectsIsNotDescribedByOneOfThem(@TempDir Path folder) throws Exception {
+        for (String name : List.of("one", "two")) {
+            Files.createDirectories(folder.resolve(name));
+            Files.writeString(folder.resolve(name + "/package.json"),
+                "{\n  \"description\": \"Only about " + name + "\"\n}\n");
+        }
+        String text = answers().reply(folder, "what is the main logic written");
+        assertTrue(text.startsWith("This folder holds 2 projects: one [1], two [2]."), text);
+        assertTrue(answers().reply(folder, "what are my projects about").contains("Only about two"));
     }
 
     @Test

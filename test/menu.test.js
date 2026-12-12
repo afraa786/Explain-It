@@ -3,11 +3,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const { main, wantsMenu } = require('../bin/explainit');
-const { ITEMS, isIndexed, runMenu, select } = require('../bin/menu');
+const { ITEMS, runMenu, select } = require('../bin/menu');
 
 function terminal() {
   const input = Object.assign(new EventEmitter(), {
@@ -51,7 +49,6 @@ async function session(choices, answers, extra = {}) {
     execute: (args) => { commands.push(args); return 0; },
     print: (line) => printed.push(line),
     isDirectory: () => true,
-    indexed: () => true,
     ...extra
   });
   assert.equal(code, 0);
@@ -71,39 +68,10 @@ test('a bad folder or a cancelled prompt runs nothing', async () => {
   assert.deepEqual((await session(['scan'], [null])).commands, []);
 });
 
-test('chat on an unindexed folder indexes first only if accepted', async () => {
-  let done = false;
-  const commands = [];
-  const yes = await session(['chat'], ['', ''], {
-    indexed: () => done,
-    execute: (args) => { commands.push(args); done = true; return 1; }
-  });
-  assert.match(yes.questions[1], /not indexed/);
-  assert.deepEqual(commands, [['index', yes.cwd], ['chat', yes.cwd]]);
-
-  assert.deepEqual((await session(['chat'], ['', 'n'], { indexed: () => false })).commands, []);
-
-  const failed = await session(['chat'], ['', 'y'], { indexed: () => false });
-  assert.deepEqual(failed.commands, [['index', failed.cwd]]);
-  assert.match(failed.printed[0], /chat was not started/);
-});
-
-test('isIndexed looks for an index where chat will look', () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'explainit-menu-'));
-  const put = (file) => {
-    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    fs.writeFileSync(path.join(root, file), '');
-  };
-  try {
-    put('group/app/package.json');
-    put('node_modules/dep/package.json');
-    put('node_modules/dep/.explainit/code-index.sqlite');
-    assert.equal(isIndexed(root), false);
-    put('group/app/.explainit/code-index.sqlite');
-    assert.equal(isIndexed(root), true);
-  } finally {
-    fs.rmSync(root, { recursive: true, force: true });
-  }
+test('chat starts directly: no index question and no index command', async () => {
+  const s = await session(['chat'], ['']);
+  assert.deepEqual(s.commands, [['chat', s.cwd]]);
+  assert.equal(s.questions.length, 1);
 });
 
 test('the menu appears only for no arguments at a real terminal outside CI', async () => {

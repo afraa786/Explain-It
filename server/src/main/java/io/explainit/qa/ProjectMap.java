@@ -28,7 +28,7 @@ import tools.jackson.databind.ObjectMapper;
  * source files and cached in .explainit. Tests, dot-directories and build output are left out.
  */
 public final class ProjectMap {
-    private static final int FORMAT = 3;
+    private static final int FORMAT = 5;
     private static final int MAX_FILES = 3000;
     private static final long MAX_BYTES = 512 * 1024;
     private static final Pattern CODE = Pattern.compile(".*\\.(java|kt|js|jsx|ts|tsx|py|go|cs|rs)");
@@ -136,7 +136,7 @@ public final class ProjectMap {
             String path = files.relativePath(file).replace('\\', '/');
             Path actual = folder.resolve(path);
             if (wanted.size() >= MAX_FILES || files.isSensitiveFile(file) || !CODE.matcher(path).matches()
-                || EvidenceFilter.excluded(path, "") || !Files.isRegularFile(actual, LinkOption.NOFOLLOW_LINKS)
+                || EvidenceFilter.excluded(path, "") || ProjectModules.platformScaffold(folder, path) || !Files.isRegularFile(actual, LinkOption.NOFOLLOW_LINKS)
                 || Files.size(actual) > MAX_BYTES) continue;
             wanted.put(path, actual);
         }
@@ -224,12 +224,9 @@ public final class ProjectMap {
                         if (target != null && !target.equals(source.path())) uses.putIfAbsent(target, i + 1);
                     }
                 } else if (source.path().endsWith(".py")) {
-                    Matcher match = PYTHON_IMPORT.matcher(line);
-                    if (!match.find()) continue;
-                    String module = (match.group(1) != null ? match.group(1) : match.group(2)).replace('.', '/') + ".py";
-                    int at = i + 1;
-                    wanted.keySet().stream().filter(path -> path.equals(module) || path.endsWith("/" + module))
-                        .findFirst().ifPresent(target -> uses.putIfAbsent(target, at));
+                    for (String target : python(source.directory(), line, wanted)) {
+                        if (!target.equals(source.path())) uses.putIfAbsent(target, i + 1);
+                    }
                 } else {
                     Matcher match = MODULE_PATH.matcher(line);
                     while (match.find()) {
@@ -243,6 +240,69 @@ public final class ProjectMap {
                 uses.entrySet().stream().map(value -> new Link(value.getKey(), value.getValue())).toList(), imports));
         }
         return result;
+    }
+
+    private static final Pattern PACKAGE_IMPORT = Pattern.compile("^\\s*from\\s+(\\.+)\\s+import\\s+\\(?([\\w, ]+)");
+
+    /**
+     * The local files a Python import line points to. A module is local when it sits where the
+     * importing file would find it: its own folder or one above (or their "src"), or a package that
+     * declares itself. An outside package that only shares a file's name matches nothing.
+     */
+    private static List<String> python(String directory, String line, Map<String, Path> wanted) {
+        List<String> modules = new ArrayList<>();
+        int up = 0;
+        Matcher sibling = PACKAGE_IMPORT.matcher(line);
+        Matcher match = PYTHON_IMPORT.matcher(line);
+        if (sibling.find()) {
+            up = sibling.group(1).length();
+            for (String name : sibling.group(2).split(",")) modules.add(name.strip().split("\\s+")[0]);
+        } else if (match.find()) {
+            Matcher dots = Pattern.compile("^\\s*from\\s+(\\.+)").matcher(line);
+            if (dots.find()) up = dots.group(1).length();
+            modules.add((match.group(1) != null ? match.group(1) : match.group(2)).replace('.', '/'));
+        }
+        List<String> found = new ArrayList<>();
+        for (String module : modules) {
+            if (module.isEmpty()) continue;
+            String target = null;
+            String base = directory;
+            for (int level = 1; level < up; level++) base = parent(base);
+            while (target == null) {
+                String prefix = base.isEmpty() ? "" : base + "/";
+                for (String candidate : List.of(prefix + module + ".py", prefix + module + "/__init__.py",
+                    prefix + "src/" + module + ".py", prefix + "src/" + module + "/__init__.py")) {
+                    if (wanted.containsKey(candidate)) {
+                        target = candidate;
+                        break;
+                    }
+                }
+                // A relative import says exactly where to look.
+                if (base.isEmpty() || up > 0) break;
+                base = parent(base);
+            }
+            if (target == null && up == 0) {
+                target = wanted.keySet().stream().filter(path -> path.endsWith("/" + module + ".py")
+                    && declaredPackage(wanted.get(path), module)).findFirst().orElse(null);
+            }
+            if (target != null) found.add(target);
+        }
+        return found;
+    }
+
+    private static String parent(String directory) {
+        int slash = directory.lastIndexOf('/');
+        return slash < 0 ? "" : directory.substring(0, slash);
+    }
+
+    private static boolean declaredPackage(Path file, String module) {
+        Path root = file;
+        for (int i = 0; i <= module.chars().filter(value -> value == '/').count(); i++) root = root.getParent();
+        if (root != null && root.getFileName() != null && root.getFileName().toString().equals("src")) {
+            root = root.getParent();
+        }
+        return root != null && (Files.isRegularFile(root.resolve("pyproject.toml"))
+            || Files.isRegularFile(root.resolve("setup.py")));
     }
 
     private static String resolve(String directory, String module, Set<String> paths) {
@@ -310,7 +370,8 @@ public final class ProjectMap {
             if (match.find()) packageName = match.group(1);
             match = TYPE.matcher(bare);
             if (match.find()) {
-                if (typeLine == 0) {
+                // A private helper does not name the file it sits in.
+                if (typeLine == 0 && !match.group(1).startsWith("_")) {
                     type = match.group(1);
                     typeLine = i + 1;
                 }

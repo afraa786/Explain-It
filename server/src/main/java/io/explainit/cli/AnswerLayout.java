@@ -69,7 +69,7 @@ final class AnswerLayout {
         gap();
         body.append(title).append('\n');
         List<List<String>> cells = rows.stream()
-            .map(row -> row.stream().map(cell -> number(plain(cell))).toList()).toList();
+            .map(row -> row.stream().map(cell -> number(ascii(cell))).toList()).toList();
         int columns = cells.stream().mapToInt(List::size).max().orElse(0);
         int[] widths = new int[columns];
         for (List<String> row : cells) {
@@ -88,7 +88,8 @@ final class AnswerLayout {
 
     /** A block that is already laid out line by line. */
     AnswerLayout block(String value) {
-        value.lines().forEach(line -> wrap(number(plain(line)), "    "));
+        // Only documentation carries Markdown; in code the same characters mean something.
+        value.lines().forEach(line -> wrap(number(line.contains(".md:") ? plain(line) : ascii(line)), "    "));
         return this;
     }
 
@@ -110,6 +111,8 @@ final class AnswerLayout {
         String line = value.stripTrailing();
         while (line.length() > WIDTH) {
             int at = line.lastIndexOf(' ', WIDTH);
+            // A citation stays on the line of the words it belongs to.
+            if (at > 0 && line.startsWith("[", at + 1)) at = line.lastIndexOf(' ', at - 1);
             if (at <= indent.length()) break;
             body.append(line, 0, at).append('\n');
             line = indent + line.substring(at + 1).stripLeading();
@@ -119,12 +122,16 @@ final class AnswerLayout {
 
     /** Markdown marks and typographic characters that a Windows console cannot show are removed. */
     static String plain(String value) {
-        return value.replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", "")
+        return ascii(value.replaceAll("!\\[[^\\]]*\\]\\([^)]*\\)", "")
             .replaceAll("\\[([^\\]]+)\\]\\([^)]*\\)", "$1")
-            .replaceAll("\\*\\*|__(?=\\w)|(?<=\\w)__|`", "")
+            .replaceAll("\\*\\*|`", "")
             .replaceAll("(?<![\\w*])\\*(\\S[^*]*?)\\*(?![\\w*])", "$1")
-            .replaceFirst("^(\\s*)(?:#{1,6}|>)\\s+", "$1")
-            .replaceAll("[\\u2018\\u2019]", "'").replaceAll("[\\u201C\\u201D]", "\"")
+            .replaceFirst("^(\\s*)(?:#{1,6}|>)\\s+", "$1"));
+    }
+
+    /** Typographic and control characters only, so that code is shown as written. */
+    static String ascii(String value) {
+        return value.replaceAll("[\\u2018\\u2019]", "'").replaceAll("[\\u201C\\u201D]", "\"")
             .replaceAll("[\\u2013\\u2014]", "-").replace("…", "...").replace("→", "->")
             .replaceAll("\\p{Cntrl}", " ");
     }

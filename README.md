@@ -1,98 +1,137 @@
 # Explain-It
 
-A local command-line tool with two features:
-
-1. **Scan** a folder of projects and report the languages, frameworks, databases
-   and tools found, with the project and file that show each one.
-2. **Chat** about those projects and their code, using a model running in
-   [Ollama](https://ollama.com/download).
+A command-line tool that scans a projects folder, identifies the technologies,
+languages, frameworks and tools in it, and lets you chat about those projects
+and their code.
 
 ## Requirements
 
 - Java 17 or newer
 - Node.js 18 or newer
-- Ollama, for model answers and semantic search. `scan`, `index` and answers
-  read from project files work without it.
+- [Ollama](https://ollama.com/download) is optional. It is needed only for model
+  wording (the extra chat summary and `explainit ask`) and semantic search.
+  `scan`, `chat` and `index` work without it.
 
 ## Install
 
 ```
 npm install -g @appu_chippo/explainit
+```
+
+## First run
+
+```
 explainit doctor
+explainit scan C:\path\to\your\projects
+explainit chat C:\path\to\your\projects
 ```
 
 `doctor` checks Java, Ollama at `127.0.0.1:11434`, the chat model and
-`nomic-embed-text`, and prints the fix command for anything missing. It installs
-and downloads nothing, and neither does the package install. To get the models:
+`nomic-embed-text`, and prints the command that fixes anything missing. It
+installs and downloads nothing. To add the models later:
 
 ```
 ollama pull llama3.1:8b
 ollama pull nomic-embed-text
 ```
 
-## Commands
+## The menu
 
-Run these from a project root.
+Run `explainit` alone in a terminal for an arrow-key menu (up, down, Enter):
+
+```
+> Scan a projects folder
+  Index a projects folder
+  Chat about my projects
+  Check setup (doctor)
+  Help
+  Quit
+```
+
+It asks for a folder; an empty answer means the current one.
+
+## Commands
 
 | Command | What it does |
 | --- | --- |
-| `explainit` | In a terminal: arrow-key menu for scan, index, chat and doctor |
-| `explainit repl` | Interactive assistant for one project |
-| `explainit --help` | List commands |
-| `explainit --version` | Print the version |
+| `explainit` | The menu |
 | `explainit doctor` | Check the local setup |
-| `explainit scan . --json` | The same technology inventory as JSON |
-| `explainit chat .` | Chat about the projects in this folder |
-| `explainit index .` | Index the projects in this directory (`--verbose` lists skipped files) |
-| `explainit ask "How does login work?"` | Ask about the indexed project |
-| `explainit scan .` | Technology inventory of every project in a folder |
-| `explainit projects` | List projects from the latest scan |
-| `explainit profile` | Show technology evidence from the latest scan |
+| `explainit scan <folder>` | Technology inventory of every project in a folder (`--json` for JSON) |
+| `explainit chat <folder>` | Ask about those projects and their code |
+| `explainit index <folder>` | Build the search index used by `ask` (`--verbose` lists skipped files) |
+| `explainit ask "How does login work?"` | Model answer about the indexed project in the current folder |
+| `explainit projects`, `explainit profile` | Show the latest scan again |
+| `explainit repl` | Interactive assistant for one indexed project |
+| `explainit --help`, `--version` | Help and version |
 
-The chat model defaults to `llama3.1:8b`. Set `EXPLAINIT_MODEL` to use another
-local model. If the default is not installed, `explainit chat` says so, shows the
-`ollama pull` command and uses another installed model.
+## Chat
 
-## Chat answers
+Chat reads the files themselves. It needs no index and no model, and it writes
+nothing into your project. Try:
 
-`explainit chat <folder>` answers from the files themselves. No index, model or
-Ollama is needed, and every answer cites `file:line`:
+- `what is the main logic written`, `what is the architecture used`
+- `how do I run this`, `what languages are used`, `what are the entry points`
+- `explain UserService`, `how does indexing work`
+- `what are my projects about`, `which projects use React`
 
-- languages, technologies, frameworks, "what is this built with"
-- main logic, architecture, "what does this project do": README introduction,
-  core classes ranked by references, size and naming, and how they connect
-- "how does indexing work", "where is validation done": classes and methods
-  named after those words
-- "explain ChatCommand": what it declares, uses and is used by
-- entry points, run, test and build commands, dependencies
-- across a folder: "what are my projects about?", "which use React?", "what do I
-  know best?"
+Real output for a small Express API:
 
-Any other question gets the best matching lines from a keyword search, or says
-that nothing matched closely and shows the project's core classes. "Purpose" is
-read from names and signatures only, so it is not an explanation of behaviour.
+```
+> what is the main logic written
+Its manifest describes it as "REST API for a book library" [1].
 
-Chat needs no index and writes nothing into your project: its project map is
-cached under `%LOCALAPPDATA%\explainit\<hash of the folder path>` (elsewhere,
-`~/.cache/explainit`). `explainit index` still stores its index in the project's
-`.explainit` folder.
+Services: bookService declares findBook, addBook [2].
+Flow: books -> bookService [3].
+It is started from server.js [4].
 
-If Ollama is running, a short summary by the local model may appear after an
-answer. It is labelled not verified, is dropped if it names something the facts
-do not, and can be ignored: typing the next question cancels it. The limit is
-150 seconds (`EXPLAINIT_CHAT_TIMEOUT`). `explainit ask` still uses the model with
-checked citations.
+Key parts
+  Services   bookService, books   [2]
 
-| Chat command | What it does |
+Sources (read from project files, no model):
+  [1] package.json:3
+  [2] src/services/bookService.js:1
+  [3] src/routes/books.js:1
+  [4] src/server.js:1
+```
+
+For folders with several parts, `how do I run this` shows the install command
+and one run command for each; `/verbose` shows them all.
+
+| In chat | What it does |
 | --- | --- |
-| `/index` | Re-index this folder |
 | `/scan` | Show the technologies found in the files |
 | `/projects` | List projects and their index state |
+| `/index` | Index this folder |
 | `/model` | Show the chat model and time limit |
-| `/verbose` | Toggle timings and the full list of files not indexed |
+| `/verbose` | Toggle full detail and timings |
 | `/help`, `/exit` | Help, leave |
 
-Anything starting with `/` is never sent to the model.
+If Ollama is running, a short summary by the local model may appear below an
+answer. It is optional: you can keep typing, and it stops after 150 seconds
+(`EXPLAINIT_CHAT_TIMEOUT`). Set `EXPLAINIT_MODEL` to use another local model
+than `llama3.1:8b`.
+
+## Honest limits
+
+- Source parsing is heuristic, not a compiler. There is no resolved call graph.
+- Chat answers come from project structure: README and manifest text, file,
+  class and function names, and references between files. They cite `file:line`.
+  They do not explain what the code inside a function does.
+- Roles such as "Services" or "UI" are inferred from folder and file names.
+- Model text is optional and labelled not verified. It is dropped when it names
+  something the facts do not, or only repeats them.
+- `ask` checks that cited lines exist, not that an explanation is correct. Small
+  models often fail that check; `ask` then prints evidence marked unverified.
+- Scanned technologies are detections, not proof of proficiency.
+
+## Files it writes
+
+- `chat` keeps its project map under `%LOCALAPPDATA%\explainit` (elsewhere
+  `~/.cache/explainit`).
+- `index` stores its index in each project's `.explainit` folder.
+- `scan` keeps its latest result in `.explainit` in the current directory, so
+  run `projects` and `profile` from the same place.
+- Add `.explainit/` to your Git ignore rules.
 
 ## Scanning large folders
 
@@ -110,100 +149,25 @@ and junctions are not entered.
 | `--project-timeout SECONDS` | 30 | Time limit per project |
 | `--json` | off | JSON only on standard output |
 
-Files over 1 MB and binary files are ignored: they are not read or counted.
-Each project is limited to 20,000 files; at the cap the scan of that project
-stops there, its counts are partial, and it is listed under `SKIPPED`.
+Files over 1 MB and binary files are not read or counted. Each project is limited
+to 20,000 files; a project that reaches the cap is listed under `SKIPPED`, and
+so are projects that time out or fail.
 
-Progress goes to standard error. A `SKIPPED` section (`skipped` in JSON) lists projects that timed out or
-failed and any limit that was reached.
-
-## Demo
-
-A folder with a Spring Boot API, a React app, a Go service, a Python tool and one
-project with a broken `package.json`. Output is shortened.
-
-```
-> explainit scan .
-TECHNOLOGY PROFILE (all projects; heuristic, not proof of proficiency)
-DATABASES
-  PostgreSQL - 1 project(s)
-    api: pom.xml (postgresql)
-FRAMEWORKS
-  Gin - 1 project(s)
-    gosvc: go.mod (github.com/gin-gonic/gin)
-  React - 1 project(s)
-    web: package.json (react)
-  Spring Boot - 1 project(s)
-    api: pom.xml (spring-boot-starter-web)
-TESTING
-  Jest - 1 project(s)
-    web: package.json (jest)
-
-> explainit index web
-Index COMPLETE: 1 projects, 1 files, 1 symbols, 0 problems.
-> explainit chat .
-> Where is HTTP handling set up in web?
-Model interpretation; verify statements against the cited source.
-Inference: The HTTP handling is set up in the app. [web/src/app.ts:1-2]
-> How does pytool work?
-ERROR: Project pytool has no usable index. Use /index to index this folder.
-```
-
-## Limits
-
-- Model answers only search indexed projects. `explainit index <folder>` indexes
-  each project separately. A file that cannot be parsed or read is skipped and
-  the index is saved as partial.
-- A folder with only a `requirements.txt` is scanned but cannot be indexed, so
-  `chat` can only give answers read from its files.
-- A question that names a project folder is answered from that project.
-  Otherwise evidence is taken from up to 12 projects, six snippets in total, so
-  broad questions about all your work are answered better by `scan`.
-
-- Source parsing is heuristic, not a compiler. Indexed languages: Java,
-  JavaScript/JSX, TypeScript/TSX, Python, Go, Kotlin and C#. Other files,
-  including Astro, Vue and Svelte components, are not indexed.
-- There is no resolved call graph.
-- Expect failed answers. In local tests `llama3.1:8b` verified about half of
-  the questions asked, taking roughly 30 to 110 seconds each on the test machine.
-- Answer quality and speed depend on the local model and hardware. Small models
-  often fail to produce an answer that passes citation checks. When that happens
-  `ask` prints evidence labelled "Unverified evidence (not an answer)" and exits
-  with a non-zero status.
-- Citation checks confirm that cited lines exist and that named symbols appear
-  in them. They cannot prove that an explanation is correct.
-
-## Other details
-
-The package is MIT licensed; see [LICENSE](LICENSE). To install a local build,
-run `npm pack` in the repository root, then `npm install -g` on the generated
-`.tgz` file.
-
-The npm launcher preserves the current directory. Indexes are kept in each
-project's `.explainit` directory; `scan`, `projects`, and `profile` use the
-current directory's `.explainit` for their shared scan cache, so run those
-commands from the same directory. The earlier direct-Java CLI continues to use
-the user-home scan cache; it is not automatically moved or deleted. Neither
-cache nor index is stored in the npm installation directory.
+## Troubleshooting
 
 If Java is missing or too old, install Java 17+ and set `JAVA_HOME` or add
-`java` to `PATH`. If `explainit` is not found, add npm's global executable
-directory (`npm prefix -g`, or its `bin` subdirectory on macOS/Linux) to PATH.
-When `JAVA_HOME` is set, it takes precedence over PATH: correct it to the JDK
-directory, or unset it using `Remove-Item Env:\JAVA_HOME` in PowerShell or
-`set "JAVA_HOME="` in CMD.
-If the index is missing, the REPL creates it on startup; use `/index` to
-refresh it. If Ollama or the model is unavailable, run `explainit doctor` and
-follow its local setup instructions.
+`java` to `PATH`. `JAVA_HOME` takes precedence over `PATH`; unset it in CMD with
+`set "JAVA_HOME="`. If `explainit` is not found, add npm's global folder
+(`npm prefix -g`) to `PATH`.
 
-For development, run `npm test` and `npm run build` at the repository root.
-The build invokes the Maven wrapper, stages the CLI in `dist/java`, and requires
-Java and Maven-wrapper dependencies. `npm pack` builds before creating the
-archive; installing the archive does not run Maven.
-The Maven project version in `server/pom.xml` is authoritative. After changing
-it, run `npm run sync-version` to update the required npm manifest version;
-the package build rejects mismatches. The CLI and Maven artifact metadata use
-the same Maven version.
+The package is MIT licensed; see [LICENSE](LICENSE).
+
+## Development
+
+`npm test` and `npm run build` at the repository root; `mvnw.cmd test` in
+`server`. The Maven version in `server/pom.xml` is authoritative: after changing
+it run `npm run sync-version`. The sections below describe the optional parts of
+the repository.
 
 ## Local dashboard
 

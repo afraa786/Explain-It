@@ -209,7 +209,9 @@ public final class ProjectFactsAnswerer implements QuestionAnswerer {
             }
             List<String> docker = lines(root, "Dockerfile");
             for (int i = 0; i < docker.size(); i++) {
-                if (docker.get(i).strip().matches("^(CMD|ENTRYPOINT)\\b.*")) add(found, "Dockerfile", docker, i);
+                // A continued line belongs to another instruction, such as a health check.
+                if (docker.get(i).strip().matches("^(CMD|ENTRYPOINT)\\b.*")
+                    && (i == 0 || !docker.get(i - 1).strip().endsWith("\\"))) add(found, "Dockerfile", docker, i);
             }
             List<String> compose = lines(root, "docker-compose.yml");
             int services = first(compose, "^services:");

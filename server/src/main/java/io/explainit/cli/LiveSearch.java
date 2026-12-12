@@ -18,12 +18,13 @@ import java.util.regex.Pattern;
 /** Keyword search over the files on disk, for questions nothing else covers. Needs no index. */
 final class LiveSearch {
     private static final Pattern TEXT = Pattern.compile(
-        "(?i).*\\.(java|kt|js|jsx|ts|tsx|py|go|cs|rs|md|json|ya?ml|xml|properties|toml|txt|gradle|html|css)");
+        "(?i).*(\\.(java|kt|js|jsx|ts|tsx|py|go|cs|rs|md|ya?ml|xml|properties|toml|gradle|html|css)"
+        + "|(^|/)(package|manifest)\\.json|(^|/)requirements\\.txt)");
     private static final Pattern SKIPPED = Pattern.compile("(?i)(^|/)(\\.[^/]*|node_modules|target|build|dist|out"
         + "|coverage|vendor|generated|test|tests|__tests__|scripts?|tools)(/)"
         + "|(^|/)\\.|(Test|Tests)\\.(java|kt|cs)$|\\.(test|spec)\\.[a-z]+$|(^|/)(package-lock\\.json|yarn\\.lock"
         + "|pnpm-lock\\.yaml)$|\\.min\\.(js|css)$");
-    private static final long MAX_BYTES = 512 * 1024;
+    private static final long MAX_BYTES = 1024 * 1024;
     private static final int MAX_FILES = 3000;
 
     private record Hit(String path, int score, int stems, List<String> lines) { }
@@ -45,6 +46,8 @@ final class LiveSearch {
                 || Files.size(actual) > MAX_BYTES) continue;
             readable++;
             List<String> lines = new String(Files.readAllBytes(actual), StandardCharsets.UTF_8).lines().toList();
+            // Minified bundles match every word and say nothing.
+            if (lines.stream().anyMatch(line -> line.length() > 2000)) continue;
             boolean[] found = new boolean[stems.size()];
             List<String> matching = new ArrayList<>();
             int count = 0;
@@ -59,8 +62,8 @@ final class LiveSearch {
                 count++;
                 if (matching.size() < 3) {
                     String shown = lines.get(i).strip().replaceAll("\\p{Cntrl}", " ");
-                    matching.add(path + ":" + (i + 1) + "-" + (i + 1) + "  "
-                        + (shown.length() > 110 ? shown.substring(0, 110) + "..." : shown));
+                    matching.add((shown.length() > 90 ? shown.substring(0, 90) + "..." : shown)
+                        + "  [" + path + ":" + (i + 1) + "-" + (i + 1) + "]");
                 }
             }
             int distinct = 0;

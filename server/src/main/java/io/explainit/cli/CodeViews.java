@@ -16,12 +16,10 @@ final class CodeViews {
     private static final int CLASSES = 3;
     /** A word of a class or folder name starting with a key gives the role; earlier entries win. */
     private static final String[][] ROLES = {
-        {"Commands", "command", "cli"}, {"Discovery", "discover"}, {"Scanning", "scan", "analy"},
-        {"Indexing", "index", "embedding", "chunk"}, {"Answers", "answer", "qa", "retriev", "search", "chat"},
-        {"Model", "inference", "ollama"}, {"Parsing", "pars"},
-        {"Web API", "controller", "route", "api", "web", "dashboard"}, {"Services", "service"},
-        {"Data", "entit", "repositor", "store", "database", "db"}, {"UI", "component", "page", "view"},
-        {"Utilities", "util", "helper"}, {"Config", "config"}};
+        {"Commands", "command", "cli"}, {"Web API", "controller", "route", "api", "web", "handler", "endpoint"},
+        {"Services", "service"}, {"Data", "entit", "repositor", "store", "database", "db", "schema", "dao"},
+        {"UI", "component", "page", "view", "screen", "widget", "ui"}, {"Parsing", "pars"},
+        {"Background work", "job", "worker", "task", "queue"}, {"Utilities", "util", "helper"}, {"Config", "config"}};
 
     private CodeViews() { }
 
@@ -34,7 +32,16 @@ final class CodeViews {
      * their own.
      */
     static List<Group> groups(ProjectMap map) {
-        List<ProjectMap.Source> core = map.core();
+        return groups(map, map.core());
+    }
+
+    private static final String STARTS = "Start";
+    private static final Map<String, String> PHRASES = Map.of(STARTS, "starts the program", "Commands", "takes commands",
+        "Web API", "handles requests", "Services", "does the work", "Data", "stores and shapes data", "UI",
+        "shows the screens", "Parsing", "reads and parses input", "Background work", "runs background jobs",
+        "Utilities", "shared helpers", "Config", "holds settings");
+
+    static List<Group> groups(ProjectMap map, List<ProjectMap.Source> core) {
         // One-function data holders are noise, unless a small project has nothing else.
         int least = core.stream().anyMatch(source -> source.methods().size() > 1) ? 2 : 1;
         Map<String, List<ProjectMap.Source>> roles = new LinkedHashMap<>();
@@ -58,7 +65,24 @@ final class CodeViews {
             if (near != null) near.files().addAll(small.files());
         }
         groups.removeIf(group -> group.files().size() < 2);
-        groups.sort(Comparator.comparingInt((Group group) -> core.indexOf(group.files().get(0))));
+        // Where no name gives a role, the folders the files sit in still say how they are divided.
+        if (groups.isEmpty()) {
+            Map<String, List<ProjectMap.Source>> folders = new LinkedHashMap<>();
+            core.forEach(source -> {
+                String folder = source.directory().substring(source.directory().lastIndexOf('/') + 1);
+                if (!folder.isEmpty() && !folder.matches("src|lib|app|main|java")) {
+                    folders.computeIfAbsent(folder, key -> new ArrayList<>()).add(source);
+                }
+            });
+            if (folders.size() > 1) {
+                folders.forEach((name, files) -> {
+                    if (files.size() >= 2) groups.add(new Group(name, files));
+                });
+            }
+        }
+        // Where it starts leads, then the order of each group's best file.
+        groups.sort(Comparator.comparing((Group group) -> group.files().stream().noneMatch(ProjectMap.Source::starter))
+            .thenComparingInt(group -> core.indexOf(group.files().get(0))));
         return groups.stream().limit(ROWS).toList();
     }
 
@@ -82,22 +106,30 @@ final class CodeViews {
             || second.uses().stream().anyMatch(use -> use.target().equals(first.path()));
     }
 
-    /** One row per role: the role, its highest ranked classes and where the first one is declared. */
+    /** One row per group: what it does, at most three names and where the first one is declared. */
     static List<List<String>> keyParts(ProjectMap map) {
-        return groups(map).stream().map(group -> {
-            String classes = group.files().stream().limit(CLASSES).map(ProjectMap.Source::type)
+        return keyParts(map, map.core());
+    }
+
+    static List<List<String>> keyParts(ProjectMap map, List<ProjectMap.Source> core) {
+        List<Group> groups = new ArrayList<>(groups(map, core));
+        // A starting file that is in no group still comes first.
+        core.stream().filter(source -> source.starter()
+                && groups.stream().noneMatch(group -> group.files().contains(source))).findFirst()
+            .ifPresent(source -> groups.add(0, new Group(STARTS, List.of(source))));
+        return groups.stream().limit(ROWS).map(group -> {
+            String names = group.files().stream().limit(CLASSES).map(ProjectMap.Source::type)
                 .collect(Collectors.joining(", "));
-            if (group.files().size() > CLASSES) classes += " (+" + (group.files().size() - CLASSES) + ")";
+            if (group.files().size() > CLASSES) names += " (+" + (group.files().size() - CLASSES) + " more)";
             ProjectMap.Source first = group.files().get(0);
-            return List.of(group.role(), classes, cite(first.path(), first.typeLine()));
+            String phrase = PHRASES.getOrDefault(group.role(), "works on " + group.role());
+            return List.of(phrase + ":", names, cite(first.path(), first.typeLine()));
         }).toList();
     }
 
     /** The role the folder and file names give, or an empty string when they give none. */
     static String role(ProjectMap.Source source) {
         if (source.command()) return "Commands";
-        // Parsers that sit under an indexing folder are part of indexing.
-        if (("/" + source.directory() + "/").contains("/indexing/")) return "Indexing";
         String folder = source.directory().substring(source.directory().lastIndexOf('/') + 1);
         if (folder.equalsIgnoreCase("models") || folder.equalsIgnoreCase("model")) return "Data";
         // The class name says more than the folder it happens to sit in.
@@ -133,8 +165,14 @@ final class CodeViews {
         return (role.isEmpty() ? "" : role + ": ") + what + " " + cite(source.path(), source.typeLine()) + ".";
     }
 
+    /** Carriers of data and settings; a flow that ends in one says nothing about what happens. */
+    private static final java.util.regex.Pattern CARRIER = java.util.regex.Pattern.compile(
+        "(Context|Result|Exception|Error|Options|Policy|Properties|Metadata|Snapshot|Request|Response|Dto|DTO)$"
+        + "|^(?i:log|logger|logging)$");
+
     /** "A -> B -> C" through the most connected files, or one link, or null when nothing is linked. */
-    static String chain(ProjectMap map, List<ProjectMap.Source> files) {
+    static String chain(ProjectMap map, List<ProjectMap.Source> all) {
+        List<ProjectMap.Source> files = all.stream().filter(file -> !CARRIER.matcher(file.type()).find()).toList();
         java.util.function.ToIntFunction<ProjectMap.Source> degree = file ->
             (int) files.stream().filter(other -> other != file && linked(file, other)).count();
         List<ProjectMap.Source> best = List.of();
@@ -184,7 +222,9 @@ final class CodeViews {
             .thenComparing(edge -> edge.from().directory().equals(edge.to().directory()))
             .thenComparingDouble(edge -> -map.score(edge.from()) - map.score(edge.to())));
         Map<String, Integer> perFile = new HashMap<>();
-        return edges.stream().filter(edge -> perFile.merge(edge.from().path(), 1, Integer::sum) <= 2).limit(limit)
+        java.util.Set<String> pairs = new java.util.HashSet<>();
+        return edges.stream().filter(edge -> pairs.add(edge.from().type() + ">" + edge.to().type())
+                && perFile.merge(edge.from().path(), 1, Integer::sum) <= 2).limit(limit)
             .map(edge -> List.of(edge.from().type(), "-> " + edge.to().type(), cite(edge.from().path(), edge.line())))
             .toList();
     }
@@ -192,7 +232,7 @@ final class CodeViews {
     /** The files behind {@link #keyParts}: the ones named in its rows. */
     static List<ProjectMap.Source> named(ProjectMap map, List<List<String>> rows) {
         List<String> names = rows.stream().flatMap(row -> java.util.Arrays.stream(row.get(1)
-            .replaceAll(" \\(\\+\\d+\\)$", "").split(", "))).toList();
+            .replaceAll(" \\(\\+\\d+ more\\)$", "").split(", "))).toList();
         return map.core().stream().filter(source -> names.contains(source.type())).toList();
     }
 

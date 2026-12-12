@@ -33,10 +33,10 @@ import picocli.CommandLine.Parameters;
 import picocli.CommandLine.Spec;
 
 @Command(name = "chat", mixinStandardHelpOptions = true,
-    description = "Ask questions across all indexed projects in a folder. Run index on the folder first.")
+    description = "Ask about the projects and code in a folder. Needs no index and no model.")
 public final class ChatCommand implements Callable<Integer> {
     @Parameters(index = "0", arity = "0..1", paramLabel = "PROJECTS_FOLDER",
-        description = "Folder containing indexed projects (default: current directory).")
+        description = "Folder with one or more projects (default: current directory).")
     private Path folder = Path.of(".");
 
     @Spec
@@ -56,11 +56,18 @@ public final class ChatCommand implements Callable<Integer> {
     private Rewriter rewriter;
     private final java.util.concurrent.atomic.AtomicInteger generation = new java.util.concurrent.atomic.AtomicInteger();
     private Thread rewriting;
+    private QuestionUnderstanding.Embedder embedder;
+    private QuestionUnderstanding.Chooser chooser;
+    private java.util.function.BiConsumer<Path, FileAnswers> briefing = (root, files) -> { };
+    private Conversation conversation;
+    private QuestionUnderstanding understanding;
 
-    /** Optional plain wording of an answer already shown; null when there is nothing to add. */
+    /** Optional plain wording of an answer already shown; it says what happened either way. */
     interface Rewriter {
-        String rewrite(String facts, Runnable started) throws InterruptedException;
+        ModelRewrite.Outcome rewrite(String facts, Runnable started) throws InterruptedException;
     }
+
+    private volatile String summaryStatus = "not attempted";
 
     public ChatCommand() {
         this(() -> new FileAnswers(new io.explainit.qa.ProjectFactsAnswerer(new GroundedAnswerService(
@@ -71,16 +78,25 @@ public final class ChatCommand implements Callable<Integer> {
         this.startup = (out, files) -> {
             warmModel(out);
             prepare(files);
+            background(files);
         };
+        if ("local".equalsIgnoreCase(System.getenv().getOrDefault("EXPLAINIT_AI_PROVIDER", "local"))) {
+            this.embedder = new OllamaIntent.Vectors();
+            this.chooser = new OllamaIntent.Chooser(() -> preflight.get() == null);
+            this.briefing = (root, files) -> OllamaIntent.brief(root, files, preflight.get() == null,
+                timeout(System.getenv("EXPLAINIT_CHAT_TIMEOUT")));
+        }
         this.rewriter = (facts, started) -> {
             if (!"local".equalsIgnoreCase(System.getenv().getOrDefault("EXPLAINIT_AI_PROVIDER", "local"))
-                || preflight.get() != null) return null;
+                || preflight.get() != null) return ModelRewrite.Outcome.skipped("model unavailable");
             // An interrupted check reports no problem; it must not start the model.
             if (Thread.currentThread().isInterrupted()) throw new InterruptedException();
             started.run();
-            OllamaClient.deadline(Instant.now().plus(timeout(System.getenv("EXPLAINIT_CHAT_TIMEOUT"))));
+            Duration limit = timeout(System.getenv("EXPLAINIT_CHAT_TIMEOUT"));
+            OllamaClient.deadline(Instant.now().plus(limit));
             try {
-                return ModelRewrite.of(facts, new OllamaClient(), LocalInferenceConfiguration.fromEnvironment().model());
+                return ModelRewrite.of(facts, new OllamaClient(), LocalInferenceConfiguration.fromEnvironment().model(),
+                    limit);
             } finally {
                 OllamaClient.deadline(null);
             }
@@ -94,6 +110,24 @@ public final class ChatCommand implements Callable<Integer> {
         } catch (IOException | RuntimeException e) {
             // The first question reads the folder again and reports any problem.
         }
+    }
+
+    /** Example vectors, then the project brief: both beside the prompt, neither awaited. */
+    private void background(FileAnswers files) {
+        QuestionUnderstanding ready = understanding;
+        Path root = folder.toAbsolutePath().normalize();
+        Thread thread = new Thread(() -> {
+            try {
+                if (ready != null) ready.prepare();
+                if (files != null) briefing.accept(root, files);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (RuntimeException | LinkageError e) {
+                // Both are optional; rules and keywords still understand the question.
+            }
+        }, "chat-prepare");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     /** One line and a model switch when the default is missing and another model is installed. */
@@ -116,7 +150,9 @@ public final class ChatCommand implements Callable<Integer> {
     /** Loads the local model in the background; any problem is reported later by the preflight. */
     private static void warmModel(PrintWriter out) {
         if (!"local".equalsIgnoreCase(System.getenv().getOrDefault("EXPLAINIT_AI_PROVIDER", "local"))) return;
-        String switched = useInstalledModel(System.getenv(), new OllamaClient());
+        // Startup waits for this one call, so an unresponsive Ollama may cost two seconds, not more.
+        String switched = useInstalledModel(System.getenv(), new OllamaClient(
+            java.net.URI.create("http://127.0.0.1:11434"), Duration.ofSeconds(1), Duration.ofSeconds(2)));
         if (switched != null) out.println(switched);
         Thread thread = new Thread(() -> {
             try {
@@ -179,6 +215,8 @@ public final class ChatCommand implements Callable<Integer> {
         FileAnswers files = service instanceof FileAnswers value ? value : null;
         List<QuestionAnswerer.Turn> history = new ArrayList<>();
         BufferedReader reader = new BufferedReader(input);
+        understanding = files == null ? null : new QuestionUnderstanding(embedder, chooser);
+        conversation = files == null ? null : new Conversation(files, understanding);
         out.println("Ask about your projects. Type /help for commands, /exit to leave.");
         startup.accept(out, files);
         try {
@@ -193,7 +231,21 @@ public final class ChatCommand implements Callable<Integer> {
                 if (question.isEmpty()) continue;
                 if (question.startsWith("/")) {
                     String command = question.toLowerCase(Locale.ROOT);
+                    if (conversation != null && (command.equals("/explain-intent")
+                        || command.startsWith("/explain-intent "))) {
+                        String asked = question.substring("/explain-intent".length()).strip();
+                        out.println(asked.isEmpty() ? conversation.explainIntent()
+                            : conversation.explainIntent(folder, asked));
+                        out.println("ai-summary: " + summaryStatus);
+                        out.flush();
+                        continue;
+                    }
                     if (command.equals("/exit") || command.equals("/quit")) return 0;
+                    if (conversation != null && command.matches("/open \\d{1,3}")) {
+                        out.println(conversation.openMore(folder, Integer.parseInt(command.substring(6))));
+                        out.flush();
+                        continue;
+                    }
                     command(command, files, service, history, out, err);
                     continue;
                 }
@@ -228,8 +280,11 @@ public final class ChatCommand implements Callable<Integer> {
         throws IOException, InferenceException, InterruptedException {
         long started = System.nanoTime();
         String text;
+        boolean rewritable = false;
         if (files != null) {
-            text = files.reply(folder, question);
+            Conversation.Reply reply = conversation.answer(folder, question);
+            text = reply.text();
+            rewritable = reply.rewritable();
         } else {
             QuestionAnswerer.Answer result = service.answer(folder, question, List.copyOf(history));
             text = result.text();
@@ -243,9 +298,23 @@ public final class ChatCommand implements Callable<Integer> {
         out.flush();
         history.add(new QuestionAnswerer.Turn(question, text.substring(0, Math.min(1200, text.length()))));
         if (history.size() > 3) history.remove(0);
-        if (files != null && rewriter != null && FileAnswers.wantsModel(FileAnswers.topic(question))) {
+        summaryStatus = "not attempted";
+        if (files != null && text.contains(ProjectBrief.LABEL)) {
+            note(out, "added");
+        } else if (files != null && rewriter != null && rewritable) {
+            summaryStatus = "pending";
             rewrite(text, out);
         }
+    }
+
+    /** One quiet line, dimmed where the terminal is known to understand it. */
+    private void note(PrintWriter out, String status) {
+        summaryStatus = status;
+        boolean dim = System.console() != null && System.getenv("NO_COLOR") == null
+            && (System.getenv("WT_SESSION") != null || System.getenv("TERM") != null);
+        String line = status.startsWith("skipped") ? "AI summary " + status : "AI summary: " + status;
+        out.println(dim ? "\u001b[2m" + line + "\u001b[0m" : line);
+        out.flush();
     }
 
     /** Runs beside the prompt: the facts are already shown, so a slow or failing model costs nothing. */
@@ -254,7 +323,8 @@ public final class ChatCommand implements Callable<Integer> {
         rewriting = new Thread(() -> {
             try {
                 // Said once: a repeating timer would scroll the answer or overwrite what is being typed.
-                String summary = rewriter.rewrite(facts, () -> {
+                long asked = System.nanoTime();
+                ModelRewrite.Outcome outcome = rewriter.rewrite(facts, () -> {
                     synchronized (generation) {
                         if (generation.get() != mine) return;
                         out.print("\r(A model summary may follow. You can keep typing.)\n> ");
@@ -262,9 +332,16 @@ public final class ChatCommand implements Callable<Integer> {
                     }
                 });
                 synchronized (generation) {
-                    if (summary != null && generation.get() == mine) {
-                        out.print("\n" + ModelRewrite.HEADING + "\n"
-                            + new AnswerLayout().block(summary).build() + "\n> ");
+                    if (outcome != null && generation.get() == mine) {
+                        double seconds = (System.nanoTime() - asked) / 1e9;
+                        out.print("\r");
+                        if (outcome.summary() != null) {
+                            out.printf(Locale.ROOT, "%n(Ready after %.0f s.)%n", seconds);
+                            out.println(ModelRewrite.HEADING + "\n"
+                                + new AnswerLayout().block(outcome.summary()).build());
+                        }
+                        note(out, outcome.status());
+                        out.print("> ");
                         out.flush();
                     }
                 }
@@ -304,6 +381,7 @@ public final class ChatCommand implements Callable<Integer> {
                 if (verbose) index.execute("--verbose", folder.toString());
                 else index.execute(folder.toString());
                 if (files != null) files.refresh();
+                if (conversation != null) conversation.forget();
                 history.clear();
             }
             case "/scan" -> {

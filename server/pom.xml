@@ -92,6 +92,8 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
 				<configuration>
+					<!-- Backstop for anything the per-test limit cannot interrupt. -->
+					<forkedProcessTimeoutInSeconds>600</forkedProcessTimeoutInSeconds>
 					<systemPropertyVariables>
 						<explainit.map.cache>${project.build.directory}/map-cache</explainit.map.cache>
 					</systemPropertyVariables>

@@ -28,6 +28,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 import tools.jackson.databind.ObjectMapper;
 
 /**
@@ -175,7 +176,7 @@ final class FileAnswers implements QuestionAnswerer {
             default -> {
                 Matcher match = PROJECTS_USING.matcher(question);
                 yield match.matches() ? new AnswerLayout()
-                    .block(projectsUsing(root, inventory, match.group("technology").strip())).build() : null;
+                    .block(projectsUsing(root, inventory, match.group("technology").strip()).strip()).build() : null;
             }
         };
     }
@@ -190,28 +191,7 @@ final class FileAnswers implements QuestionAnswerer {
 
     /** The answer for any question, without an index or a model; never empty. */
     String reply(Path folder, String question) throws IOException, InterruptedException {
-        Path root = folder.toAbsolutePath().normalize();
-        if (RunCommands.asks(question)) return commands(RunCommands.of(root), false);
-        if (ProjectFactsAnswerer.handles(question)) {
-            String found = ProjectFactsAnswerer.fromManifests(root, question);
-            if (found != null) return manifestLines(question, found);
-        }
-        String facts = facts(root, question);
-        if (facts != null) return facts;
-        ProjectMap map = map(root);
-        List<String> stems = MapAnswers.stems(question);
-        String named = stems.isEmpty() ? null : MapAnswers.about(map, stems);
-        LiveSearch.Result search = LiveSearch.run(root, question);
-        if (named != null && !search.strong()) return mechanism(map, stems, "Closest match. ");
-        if (search.strong()) return new AnswerLayout().block(search.text()).build();
-        if (!search.readable() && map.sources().isEmpty()) {
-            return "No readable source or text files were found in " + root
-                + ".\nRun: explainit chat <your project folder>";
-        }
-        AnswerLayout layout = new AnswerLayout()
-            .text("Nothing in the files matches that closely, so this is what the project contains.");
-        if (search.text() != null) layout.gap().block(search.text());
-        return parts(layout, map).build();
+        return new Conversation(this, new QuestionUnderstanding(null, null)).answer(folder, question).text();
     }
 
     ProjectMap map(Path root) throws IOException {
@@ -231,7 +211,7 @@ final class FileAnswers implements QuestionAnswerer {
     }
 
     /** Headline, a few plain lines, the key parts and how they use each other. */
-    private String explanation(Path root) throws IOException {
+    String explanation(Path root) throws IOException {
         ProjectMap map = map(root);
         AnswerLayout layout = new AnswerLayout();
         List<String> summary = new ArrayList<>();
@@ -253,36 +233,68 @@ final class FileAnswers implements QuestionAnswerer {
         // The rest of a long description is left out when the parts need the room.
         List<CodeViews.Group> groups = CodeViews.groups(map);
         String chain = CodeViews.chain(map, groups.stream().flatMap(group -> group.files().stream()).toList());
-        String start = start(root, map);
+        String start = described != null && described.startsWith(SEVERAL) ? null : start(root, map);
         if (!groups.isEmpty()) summary.clear();
         groups.stream().limit(2).forEach(group -> summary.add(CodeViews.purpose(group.files().get(0), group.role())));
         if (groups.isEmpty()) {
             map.core().stream().limit(2).forEach(source -> summary.add(CodeViews.purpose(source, "")));
             chain = CodeViews.chain(map, map.core());
         }
-        if (chain != null) summary.add("Flow: " + chain + ".");
+        // One link that the list below also shows is said once, in the list.
+        List<List<String>> links = CodeViews.flow(map, CodeViews.named(map, CodeViews.keyParts(map)), 5);
+        if (chain != null && (chain.indexOf("->") != chain.lastIndexOf("->") || links.size() < 2)) {
+            summary.add("Flow: " + chain + ".");
+        }
         if (start != null) summary.add("It is started from " + start + ".");
         if (!summary.isEmpty()) layout.gap().summary(summary, 5);
-        return parts(layout, map).build();
+        List<String> parts = ProjectParts.find(root, map);
+        if (described == null) {
+            List<String> facts = PartProfile.facts(root, map, "", List.of());
+            List<ProjectParts.Fact> main = PartProfile.keyFiles(root, map, "", List.of());
+            if (!facts.isEmpty()) layout.gap().block("From its files: " + String.join(" ", facts));
+            if (!main.isEmpty()) {
+                layout.block("Key files: " + String.join(", ", main.stream()
+                    .map(fact -> fact.text() + " " + fact.cite()).toList()) + ".");
+            }
+        }
+        List<ProjectParts.Fact> madeOf = ProjectParts.madeOf(root, "", PlainFiles.list(root), map);
+        if (!madeOf.isEmpty()) {
+            layout.text("Made of: " + String.join(", ", madeOf.stream()
+                .map(fact -> fact.text() + " " + fact.cite()).toList()) + ".");
+        }
+        if (parts.size() > 1) layout.text("Its folders with their own code: " + String.join(", ", parts) + ".");
+        return parts(layout, map, true).build();
     }
 
     private static final Pattern README_QUOTE = Pattern.compile("The README says: \"(.*)\" (\\[[^\\]]+\\])\\.");
 
-    private static AnswerLayout parts(AnswerLayout layout, ProjectMap map) {
+    /** The first words of the headline for a folder that only holds other projects. */
+    private static final String SEVERAL = "This folder holds ";
+
+    /** With {@code explained}, what the summary above already said is not listed again. */
+    static AnswerLayout parts(AnswerLayout layout, ProjectMap map, boolean explained) {
         List<List<String>> rows = CodeViews.keyParts(map);
         layout.section("Key parts", rows);
         // Too few files to group: they are still named.
-        if (rows.isEmpty()) {
-            layout.section("Main files", map.core().stream().limit(4).map(source -> List.of(source.type(),
-                CodeViews.cite(source.path(), source.typeLine()))).toList());
+        if (rows.isEmpty() && !explained) {
+            List<ProjectMap.Source> first = map.core().stream().limit(3).toList();
+            if (!first.isEmpty()) {
+                layout.section("Key parts", List.of(List.of("holds the code:", String.join(", ",
+                    first.stream().map(ProjectMap.Source::type).toList()),
+                    CodeViews.cite(first.get(0).path(), first.get(0).typeLine()))));
+            }
         }
-        return layout.section("How it fits together", CodeViews.flow(map, CodeViews.named(map, rows), 5));
+        List<List<String>> links = CodeViews.flow(map, CodeViews.named(map, rows), 5);
+        // A single link is already the summary's flow line.
+        return explained && links.size() < 2 ? layout : layout.section("How it fits together", links);
     }
 
     /** "how does X work": the files named after X, their methods, and the references between them. */
-    private static String mechanism(ProjectMap map, List<String> stems, String lead) {
+    static String mechanism(ProjectMap map, List<String> stems, String asked, String lead) {
         List<ProjectMap.Source> matches = MapAnswers.matching(map, stems);
-        String words = "\"" + String.join("\", \"", stems) + "\"";
+        // The words as they were asked, not the shortened forms used for matching.
+        String words = "\"" + String.join("\", \"", stems.stream().map(stem -> Stream.of(asked.split("[^A-Za-z0-9]+"))
+            .filter(word -> word.toLowerCase(Locale.ROOT).startsWith(stem)).findFirst().orElse(stem)).toList()) + "\"";
         AnswerLayout layout = new AnswerLayout().text(lead + "Code named after " + words + " is mainly in "
             + String.join(", ", matches.stream().limit(3).map(ProjectMap.Source::type).toList()) + ".");
         layout.gap().summary(List.of("These are matched by file, folder and method names.",
@@ -303,16 +315,34 @@ final class FileAnswers implements QuestionAnswerer {
         if (source == null) {
             // Only something that looks like a file or class name is reported as missing.
             return name.matches(".*\\.\\w+|.*[a-z][A-Z].*") ? parts(new AnswerLayout()
-                .text("No source file or class named " + name + " was found in this folder."), map).build() : null;
+                .text("No source file or class named " + name + " was found in this folder."), map, false).build()
+                : null;
         }
+        return explainSource(root, map, source);
+    }
+
+    /** What one file declares, imports and says about itself, and who uses it. */
+    String explainSource(Path root, ProjectMap map, ProjectMap.Source source) throws IOException {
         String where = CodeViews.cite(source.path(), source.typeLine());
-        AnswerLayout layout = new AnswerLayout().text(source.type() + " is " + source.codeLines()
+        String file = source.path().substring(source.path().lastIndexOf('/') + 1);
+        AnswerLayout layout = new AnswerLayout().text((file.startsWith(source.type() + ".") ? file : source.type())
+            + " is " + source.codeLines()
             + " lines of code" + (source.packageName().isEmpty() ? "" : " in package " + source.packageName())
             + " " + where + ".");
         List<ProjectMap.Source> uses = source.uses().stream().map(use -> map.source(use.target())).toList();
-        layout.gap().summary(List.of("It declares " + source.methods().size() + " method(s).",
-            "It uses " + uses.size() + " other file(s) of this folder and is used by "
-                + map.usedBy(source.path()).size() + "."), 5);
+        int users = map.usedBy(source.path()).size();
+        ProjectParts.Fact comment = ProjectParts.comment(ProjectParts.lines(root.resolve(source.path())),
+            source.path(), 0);
+        if (comment != null) layout.gap().text("Its own comment: " + comment.text() + " " + comment.cite());
+        // The project map follows imports and class names only; a file can also be loaded by name.
+        List<String> naming = users == 0 ? PlainFiles.naming(root, source.path()) : List.of();
+        layout.gap().summary(List.of("It declares " + count(source.methods().size(), "function") + ".",
+            (uses.isEmpty() ? "No import of another file of this folder was found"
+                : "It refers to " + count(uses.size(), "other file") + " of this folder")
+                + (users > 0 ? ", and " + count(users, "file") + (users == 1 ? " refers to it." : " refer to it.")
+                    : naming.isEmpty() ? ", and no reference to it from another file was found."
+                    : ", and " + count(naming.size(), "file") + (naming.size() == 1 ? " names it " : " name it ")
+                        + String.join(" ", naming.stream().limit(3).toList()) + ".")), 5);
         List<String> methods = MapAnswers.methodNames(source, List.of(), 6);
         if (!methods.isEmpty()) {
             layout.section("Key methods", methods.stream().map(method -> List.of(method)).toList());
@@ -325,6 +355,11 @@ final class FileAnswers implements QuestionAnswerer {
             "-> " + map.source(use.target()).type(), CodeViews.cite(source.path(), use.line()))));
         map.usedBy(source.path()).stream().limit(4).forEach(user -> links.add(List.of(
             map.source(user.target()).type(), "-> " + source.type(), CodeViews.cite(user.target(), user.line()))));
+        List<List<String>> imports = source.imports().stream()
+            .filter(value -> uses.stream().noneMatch(used -> value.target().contains(used.type()))).limit(6)
+            .map(value -> List.of(shorten(value.target(), 70), CodeViews.cite(source.path(), value.line())))
+            .toList();
+        layout.section("Imports", imports);
         return layout.section("How it fits together", links).build();
     }
 
@@ -338,25 +373,20 @@ final class FileAnswers implements QuestionAnswerer {
         }
         List<String> stems = MapAnswers.stems(words);
         if (stems.isEmpty() || MapAnswers.matching(map(root), stems).isEmpty()) return null;
-        return mechanism(map(root), stems, "");
+        return mechanism(map(root), stems, words, "");
     }
 
     private static final Pattern COMMAND = Pattern.compile("^  (.*?)  (?:->  (.*?)  )?(?:\\((.*?)\\)  )?(\\[[^\\]]+\\])$");
 
     /** The run commands as aligned rows, one block per folder. */
     /** With several folders, install and one run command each; {@code all} shows every command. */
-    private static String commands(String found, boolean all) {
+    static String commands(String found, boolean all) {
         AnswerLayout layout = new AnswerLayout();
         List<String> lines = found.lines().toList();
         if (lines.size() < 2) return layout.text(found).build();
         boolean brief = !all && folders(lines) > 1;
-        layout.text(brief ? "Install and run commands for each folder. /verbose lists the rest."
-            : "These commands install, run and test the project.");
-        List<String> folders = lines.stream().filter(line -> line.startsWith("In "))
-            .map(line -> line.startsWith("In the folder itself") ? "the folder itself"
-                : line.substring(3, line.indexOf(" (cd "))).toList();
-        layout.gap().summary(List.of("Each command is read from a manifest or a start file.",
-            "Commands were found in: " + String.join(", ", folders) + "."), 5);
+        layout.text(brief ? "Install and run commands for each folder, read from its files. /verbose shows all."
+            : "Commands to install, run and test, read from the project files.");
         String title = null;
         List<List<String>> rows = new ArrayList<>();
         for (String line : lines.subList(1, lines.size())) {
@@ -385,7 +415,15 @@ final class FileAnswers implements QuestionAnswerer {
     private static List<List<String>> usual(List<List<String>> rows) {
         List<List<String>> kept = new ArrayList<>();
         rows.stream().filter(row -> row.get(0).matches(".*\\binstall\\b.*")).findFirst().ifPresent(kept::add);
-        for (String wanted : List.of(".* run dev", ".* run start", ".*spring-boot:run", ".*bootRun", "python .*",
+        var installed = rows.stream().filter(row -> row.size() > 1 && row.get(1).equals("(installed command)"))
+            .findFirst();
+        if (installed.isPresent()) {
+            kept.add(installed.get());
+            return kept;
+        }
+        for (String wanted : List.of(".* run dev", ".* run start", ".*spring-boot:run", ".*bootRun",
+            ".*manage\\.py runserver", "uvicorn .*", "python (app|main|server|run|cli|__main__)\\.py.*", "python .*",
+            "flutter run", "dotnet run.*", "php artisan serve", "bin/rails server", "cmake --build.*", "make",
             "(go|cargo|gradle\\S*) run.*", ".* run build", ".* (package|build)( .*)?", "node .*", "java .*")) {
             var found = rows.stream().filter(row -> row.get(0).matches(wanted)).findFirst();
             if (found.isPresent()) {
@@ -399,10 +437,9 @@ final class FileAnswers implements QuestionAnswerer {
     private static final Pattern MANIFEST_LINE = Pattern.compile("^\\[?([^\\[\\]]+?):(\\d+)-\\d+\\]?  (.*)$");
 
     /** Entry point, build and dependency lines: what the line says, and which file it is from. */
-    private static String manifestLines(String question, String found) {
+    static String manifestLines(String question, String found) {
         String asked = question.toLowerCase(Locale.ROOT);
-        String kind = asked.contains("entry") ? "Entry points" : asked.contains("build") ? "Build setup"
-            : "Dependencies";
+        String kind = asked.contains("build") ? "Build setup" : "Dependencies";
         List<List<String>> rows = new ArrayList<>();
         List<String> notes = new ArrayList<>();
         for (String line : found.lines().skip(1).toList()) {
@@ -419,6 +456,125 @@ final class FileAnswers implements QuestionAnswerer {
         layout.section(kind, rows);
         notes.forEach(layout::text);
         return layout.build();
+    }
+
+    private static String count(int number, String noun) {
+        return number + " " + noun + (number == 1 ? "" : "s");
+    }
+
+    /** Start files by the names tools expect, beyond those the manifest facts already cover. */
+    private static final List<String> START_FILES = List.of("src/main.jsx", "src/main.tsx", "src/main.js",
+        "src/main.ts", "src/index.jsx", "src/index.tsx", "src/index.js", "src/index.ts", "src/server.js",
+        "src/server.ts", "src/app.js", "src/app.ts", "server.js", "index.js", "app.js", "main.py", "app.py",
+        "manage.py", "main.go", "src/main.rs", "Program.cs", "index.php", "public/index.php", "lib/main.dart", "main.c",
+        "src/main.c", "main.cpp", "src/main.cpp", "main.rb", "app.rb", "config.ru");
+    private static final Pattern STARTS = Pattern.compile("createRoot\\(|createServer|\\.listen\\(|__main__"
+        + "|static\\s+(?:async\\s+\\w+\\s+|void\\s+|int\\s+)[Mm]ain|^func main\\(|^fn main\\(|\\bapp\\.run\\(|addEventListener\\(['\"]fetch"
+        + "|^export default \\{|runApp\\(|\\bint main\\(|WebApplication\\.CreateBuilder|^void main\\(|^run \\w+");
+
+    /** Where execution begins: start files, commands a package installs, and container commands. */
+    String entryPoints(Path root) throws IOException {
+        return entryPoints(root, null);
+    }
+
+    String entryPoints(Path root, String only) throws IOException {
+        Map<String, List<String>> rows = new java.util.LinkedHashMap<>();
+        List<String> places = new ArrayList<>(List.of(""));
+        places.addAll(ProjectParts.find(root, map(root)));
+        if (only != null) places = List.of(only);
+        for (String module : places) {
+            Path directory = module.isEmpty() ? root : root.resolve(module);
+            String prefix = module.isEmpty() ? "" : module + "/";
+            List<String> extension = ProjectParts.lines(directory.resolve("manifest.json"));
+            for (int i = 0; i < extension.size(); i++) {
+                String line = extension.get(i).strip().replaceAll(",$", "");
+                if (!line.matches("\"(service_worker|default_popup|options_page)\".*")) continue;
+                rows.put(prefix + "manifest.json:" + i, List.of(prefix + "manifest.json", shorten(line, 56),
+                    CodeViews.cite(prefix + "manifest.json", i + 1)));
+            }
+            var facts = ProjectFactsAnswerer.entryPoints(directory);
+            Set<String> files = new LinkedHashSet<>();
+            String main = mainScript(root, module);
+            if (main != null) files.add(main.substring(prefix.length(), main.lastIndexOf(':')));
+            facts.stream().map(value -> value.path())
+                .filter(path -> path.matches(".*\\.(java|kt|js|jsx|ts|tsx|py|go|cs|rs|astro)")
+                    && !path.contains(".config.") && !path.startsWith("scripts/"))
+                .forEach(files::add);
+            Set<String> conventional = new LinkedHashSet<>(START_FILES);
+            conventional.removeAll(files);
+            files.addAll(conventional);
+            // In a single-page app the files under src/pages are screens, not places where it starts.
+            if (Stream.of("src/main.jsx", "src/main.tsx", "src/main.js", "src/main.ts")
+                .anyMatch(file -> Files.isRegularFile(directory.resolve(file)))) {
+                files.removeIf(file -> file.startsWith("src/pages/"));
+            }
+            boolean started = false;
+            for (String file : files) {
+                List<String> source = lines(directory.resolve(file));
+                int at = -1;
+                for (int i = 0; i < source.size() && at < 0; i++) {
+                    String line = source.get(i).strip();
+                    if (!line.startsWith("import ") && STARTS.matcher(line).find()) at = i;
+                }
+                // A usual file name alone is not evidence; a named or detected one is.
+                if (at < 0 && !conventional.contains(file)) {
+                    for (var fact : facts) if (fact.path().equals(file)) at = fact.startLine() - 1;
+                    if (at < 0 && !source.isEmpty()) at = 0;
+                }
+                if (at < 0 || at >= source.size()) continue;
+                String path = prefix + file;
+                String label = path.length() <= 40 ? path : prefix + file.substring(file.lastIndexOf('/') + 1);
+                rows.put(path, List.of(label, shorten(source.get(at).strip(), 56), CodeViews.cite(path, at + 1)));
+                started = true;
+            }
+            // What a Python package installs as a command is where its users start it.
+            List<String> project = lines(directory.resolve("pyproject.toml"));
+            boolean scripts = false;
+            for (int i = 0; i < project.size(); i++) {
+                String line = project.get(i).strip();
+                if (line.startsWith("[")) scripts = line.matches("\\[(project|tool\\.poetry)\\.scripts]");
+                if (scripts && line.matches("[\\w.-]+\\s*=\\s*[\"'][\\w.]+:\\w+[\"'].*")) {
+                    rows.put(prefix + "pyproject.toml:" + i, List.of(prefix + "pyproject.toml", shorten(line, 56),
+                        CodeViews.cite(prefix + "pyproject.toml", i + 1)));
+                    started = true;
+                }
+            }
+            for (var fact : facts) {
+                String line = fact.content().substring(fact.content().indexOf(": ") + 2).strip().replaceAll(",$", "");
+                boolean installed = fact.path().equals("package.json")
+                    && line.matches("\"[^\"]+\"\\s*:\\s*\"[\\w./-]+\\.[cm]?js\"") && !line.startsWith("\"main\"");
+                boolean container = fact.path().startsWith("Docker") && line.matches("(CMD|ENTRYPOINT)\\b.*");
+                boolean script = !started && line.matches("\"(start|dev|serve)\".*");
+                if (installed || container || script) {
+                    rows.put(prefix + fact.path() + ":" + fact.startLine(), List.of(prefix + fact.path(),
+                        shorten(line, 56), CodeViews.cite(prefix + fact.path(), fact.startLine())));
+                }
+            }
+        }
+        // No usual name matched: any source line that starts a program still counts.
+        if (rows.isEmpty()) {
+            for (String path : PlainFiles.under(PlainFiles.list(root), only == null ? "" : only)) {
+                if (rows.size() >= 8 || !PlainFiles.readable(root, path)) continue;
+                List<String> source = lines(root.resolve(path));
+                for (int i = 0; i < source.size(); i++) {
+                    String line = PlainFiles.shown(path, source.get(i));
+                    if (!line.startsWith("import ") && STARTS.matcher(line).find()) {
+                        rows.put(path, List.of(path, shorten(line, 56), CodeViews.cite(path, i + 1)));
+                        break;
+                    }
+                }
+            }
+        }
+        AnswerLayout layout = new AnswerLayout();
+        if (rows.isEmpty()) {
+            List<String> likely = PlainFiles.important(root, PlainFiles.under(PlainFiles.list(root),
+                only == null ? "" : only), 3);
+            layout.text("Where it starts is unclear: no start script or main function was found.");
+            return likely.isEmpty() ? layout.build() : layout.section("Files to open first", likely.stream()
+                .map(path -> List.of(path, CodeViews.cite(path, 1))).toList()).build();
+        }
+        layout.text("Where execution starts, read from the project files.");
+        return layout.section("Entry points", List.copyOf(rows.values())).build();
     }
 
     private static String shorten(String value, int max) {
@@ -463,16 +619,21 @@ final class FileAnswers implements QuestionAnswerer {
 
     private static String introduction(Path directory, String project) {
         try {
-            List<String> readme = lines(directory.resolve("README.md"));
-            for (int i = 0; i < readme.size(); i++) {
-                if (!prose(readme.get(i))) continue;
+            ProjectParts.Fact readme = ProjectParts.readme(directory, "");
+            if (readme != null) {
                 String prefix = project.equals(".") ? "" : project + "/";
-                return clean(readme.get(i), 140) + " [" + prefix + "README.md:" + (i + 1) + "-" + (i + 1) + "]";
+                return ProjectParts.clean(readme.text(), 160) + " [" + prefix + readme.cite().substring(1);
+            }
+            List<String> manifest = lines(directory.resolve("package.json"));
+            for (int i = 0; i < manifest.size(); i++) {
+                Matcher match = Pattern.compile("^\\s*\"description\"\\s*:\\s*\"([^\"]{5,140})\"").matcher(manifest.get(i));
+                String prefix = project.equals(".") ? "" : project + "/";
+                if (match.find()) return match.group(1) + " [" + prefix + "package.json:" + (i + 1) + "-" + (i + 1) + "]";
             }
         } catch (IOException e) {
             // An unreadable README is reported like a missing one.
         }
-        return "no README description";
+        return "no description in a README or manifest";
     }
 
     private static void readme(Path root, StringBuilder text) throws IOException {
@@ -506,6 +667,36 @@ final class FileAnswers implements QuestionAnswerer {
                 .forEach(entry -> counted.add(List.of(entry.getKey(), entry.getValue() + " file(s)",
                     cite(root, "Languages", entry.getKey(), languages.get(entry.getKey())))));
         }
+        List<List<String>> others = new ArrayList<>();
+        if (everything || asked.contains("language") || asked.contains("framework")) {
+            List<String> all = PlainFiles.list(root);
+            List<String> parts = new ArrayList<>(List.of(""));
+            parts.addAll(ProjectParts.find(root, map(root)));
+            Set<String> known = new LinkedHashSet<>(inventory.languages().keySet());
+            inventory.technologies().values().forEach(items -> known.addAll(items.keySet()));
+            if (everything || asked.contains("language")) {
+                Map<String, List<String>> unread = new java.util.LinkedHashMap<>();
+                for (String path : all) {
+                    String language = PlainFiles.language(path);
+                    if (!known.contains(language)) unread.computeIfAbsent(language, key -> new ArrayList<>()).add(path);
+                }
+                unread.forEach((language, paths) -> counted.add(List.of(language, paths.size() + " file(s)",
+                    paths.stream().filter(path -> !PlainFiles.aside(path)).findFirst()
+                        .map(path -> CodeViews.cite(path, 1)).orElse("found only in test files"))));
+                unread.keySet().forEach(known::add);
+                counted.sort(Comparator.comparingInt(row -> -Integer.parseInt(row.get(1).split(" ")[0])));
+            }
+            if (everything || asked.contains("framework")) {
+                for (String part : parts) {
+                    for (ProjectParts.Fact fact : ProjectParts.madeOf(root, part, PlainFiles.under(all, part))) {
+                        if (PlainFiles.list(root).stream().anyMatch(path -> fact.text().equals(PlainFiles.language(path)))
+                            || known.stream().anyMatch(name -> alias(name).equals(alias(fact.text())))) continue;
+                        known.add(fact.text());
+                        others.add(List.of(fact.text(), fact.cite()));
+                    }
+                }
+            }
+        }
         Map<String, List<List<String>>> sections = new java.util.LinkedHashMap<>();
         for (String category : inventory.technologies().keySet()) {
             if (category.equals("Languages")) continue;
@@ -522,15 +713,15 @@ final class FileAnswers implements QuestionAnswerer {
             });
             if (!rows.isEmpty()) sections.put(category, rows);
         }
+        if (!others.isEmpty()) sections.computeIfAbsent("Frameworks", key -> new ArrayList<>()).addAll(others);
         if (counted.isEmpty() && sections.isEmpty()) {
             return layout.text("No evidence of that was found in the scanned manifests and files.").build();
         }
         if (counted.isEmpty()) {
             layout.text("This is what the manifests and files show.");
         } else {
-            layout.text("The code is mostly " + counted.get(0).get(0) + ".");
-            layout.gap().summary(List.of(counted.size() + " language(s) were found, ranked by file count.",
-                "Each row cites one example file."), 5);
+            layout.text((counted.size() == 1 ? "All of the code is " : "The code is mostly ") + counted.get(0).get(0)
+                + ". Languages are ranked by file count; each row cites one example.");
         }
         layout.section("Languages", counted);
         sections.forEach(layout::section);
@@ -538,7 +729,7 @@ final class FileAnswers implements QuestionAnswerer {
     }
 
     private String strengths(Path root, ProjectInventory.Inventory inventory) {
-        StringBuilder text = new StringBuilder(LABEL).append("\nAcross ").append(inventory.projects().size())
+        StringBuilder text = new StringBuilder("Across ").append(inventory.projects().size())
             .append(" project(s), ranked by number of projects. File evidence is not a measure of skill.");
         for (String category : List.of("Languages", "Frameworks", "Databases", "Testing", "Build tools", "Tools")) {
             Map<String, List<ProjectInventory.Use>> items = inventory.technologies().get(category);
@@ -562,7 +753,7 @@ final class FileAnswers implements QuestionAnswerer {
 
     private String projectsUsing(Path root, ProjectInventory.Inventory inventory, String technology) {
         String wanted = alias(technology);
-        StringBuilder text = new StringBuilder(LABEL);
+        StringBuilder text = new StringBuilder();
         for (Map.Entry<String, Map<String, List<ProjectInventory.Use>>> category : inventory.technologies().entrySet()) {
             for (Map.Entry<String, List<ProjectInventory.Use>> item : category.getValue().entrySet()) {
                 if (!alias(item.getKey()).equals(wanted)) continue;
@@ -578,7 +769,7 @@ final class FileAnswers implements QuestionAnswerer {
             .append(" was found in ").append(inventory.projects().size()).append(" scanned project(s).").toString();
     }
 
-    private static String alias(String name) {
+    static String alias(String name) {
         String key = name.toLowerCase(Locale.ROOT).replaceAll("[\\s.-]", "");
         return switch (key) {
             case "spring", "springboot" -> "springboot";
@@ -603,6 +794,7 @@ final class FileAnswers implements QuestionAnswerer {
     /** "[path:line-line]" for the first use that a real line can be found for, or an empty string. */
     private String cite(Path root, String category, String technology, List<ProjectInventory.Use> uses) {
         if (uses == null) return "";
+        boolean onlyAside = false;
         for (ProjectInventory.Use use : uses) {
             Path directory = use.project().equals(".") ? root : root.resolve(use.project());
             String prefix = use.project().equals(".") ? "" : use.project() + "/";
@@ -610,6 +802,7 @@ final class FileAnswers implements QuestionAnswerer {
                 if (category.equals("Languages")) {
                     String example = example(directory, technology);
                     if (example != null) return "[" + prefix + example + ":1-1]";
+                    onlyAside = true;
                     continue;
                 }
                 String evidence = use.evidence();
@@ -619,20 +812,24 @@ final class FileAnswers implements QuestionAnswerer {
                 String path = detail >= 0 ? evidence.substring(0, detail)
                     : list >= 0 ? evidence.substring(0, list) : evidence;
                 String needle = detail >= 0 ? evidence.substring(detail + 2, evidence.indexOf(')', detail)) : "";
+                if (PlainFiles.aside(prefix + path)) {
+                    onlyAside = true;
+                    continue;
+                }
                 int line = line(directory.resolve(path), needle);
                 if (line > 0) return "[" + prefix + path + ":" + line + "-" + line + "]";
             } catch (IOException | RuntimeException e) {
                 // A file that cannot be read is not cited.
             }
         }
-        return "";
+        return onlyAside ? "found only in test files" : "";
     }
 
     private static String example(Path directory, String language) throws IOException {
         FileScanResult files = new FileTraversal(BoundedScan.policy(SCAN_TIMEOUT)).scan(directory);
         return files.getFiles().stream().map(file -> files.relativePath(file).replace('\\', '/'))
             .filter(path -> language.equals(ProjectInventory.LANGUAGES
-                .get(path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT))))
+                .get(path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT))) && !PlainFiles.aside(path))
             // Prefer application sources to tests and configuration.
             .sorted(Comparator.<String, Boolean>comparing(path -> !path.contains("src/main/") && !path.startsWith("src/"))
                 .thenComparing(path -> path.toLowerCase(Locale.ROOT).contains("test"))
@@ -688,6 +885,7 @@ final class FileAnswers implements QuestionAnswerer {
     /** The README's first paragraph, else what a manifest says, else null. */
     private static String description(Path root) throws IOException {
         List<String> readme = lines(root.resolve("README.md"));
+        if (ProjectParts.boilerplate(readme)) readme = List.of();
         for (int i = 0; i < readme.size(); i++) {
             if (!prose(readme.get(i))) continue;
             int end = i;
@@ -697,8 +895,8 @@ final class FileAnswers implements QuestionAnswerer {
                 while (next < readme.size() && readme.get(next).isBlank()) next++;
                 while (next < readme.size() && next - i < 8 && !readme.get(next).isBlank()) end = next++;
             }
-            String value = clean(AnswerLayout.plain(String.join(" ", readme.subList(i, end + 1).stream()
-                .map(line -> line.strip().replaceFirst("^(?:[-*+]|\\d+\\.)\\s+", "; ")).toList())), 300)
+            String value = ProjectParts.clean(String.join(" ", readme.subList(i, end + 1).stream()
+                .map(line -> line.strip().replaceFirst("^(?:[-*+]|\\d+\\.)\\s+", "; ")).toList()), 300)
                 // A list after a colon reads as one sentence.
                 .replaceAll("\\s+", " ").replaceAll(":\\s*; ", ": ").replaceAll("\\.\\s*; ", "; ")
                 .replaceFirst("^; ", "");
@@ -708,6 +906,8 @@ final class FileAnswers implements QuestionAnswerer {
             else if (!value.endsWith(".")) value = value.replaceAll("[:;,]$", "") + ".";
             return "The README says: \"" + value + "\" [README.md:" + (i + 1) + "-" + (end + 1) + "].";
         }
+        String several = several(root);
+        if (several != null) return several;
         for (String module : ProjectModules.find(root)) {
             String prefix = module.isEmpty() ? "" : module + "/";
             List<String> manifest = lines(root.resolve(prefix + "package.json"));
@@ -739,6 +939,25 @@ final class FileAnswers implements QuestionAnswerer {
             }
         }
         return null;
+    }
+
+    private static final List<String> MANIFEST_NAMES = List.of("package.json", "pom.xml", "build.gradle",
+        "build.gradle.kts", "requirements.txt", "pyproject.toml", "go.mod", "Cargo.toml");
+
+    /** A headline for a folder without a manifest of its own that holds several projects, or null. */
+    private static String several(Path root) throws IOException {
+        if (MANIFEST_NAMES.stream().anyMatch(name -> Files.isRegularFile(root.resolve(name)))) return null;
+        List<String> projects = new ArrayList<>();
+        for (String module : ProjectModules.find(root)) {
+            if (module.isEmpty()) continue;
+            for (String name : MANIFEST_NAMES) {
+                if (!Files.isRegularFile(root.resolve(module).resolve(name))) continue;
+                projects.add(module + " [" + module + "/" + name + ":1-1]");
+                break;
+            }
+        }
+        if (projects.size() < 2) return null;
+        return SEVERAL + projects.size() + " projects: " + String.join(", ", projects) + ".";
     }
 
     /** A start file, preferring the one named as a command-line or server entry. */
@@ -870,7 +1089,7 @@ final class FileAnswers implements QuestionAnswerer {
 
     private static boolean prose(String line) {
         String value = line.strip();
-        return !value.isEmpty() && !value.startsWith("#") && !value.startsWith("!") && !value.startsWith("[")
+        return !value.isEmpty() && !value.startsWith("#") && !value.startsWith("!") && !value.startsWith("[") && !value.startsWith(">")
             && !value.startsWith("<") && !value.startsWith("```") && !value.startsWith("|") && !value.startsWith("---");
     }
 
