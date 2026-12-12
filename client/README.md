@@ -1,8 +1,8 @@
 # Explain-It frontend
 
 React, TypeScript, and Vite power the public landing page, optional local
-dashboard, and existing ZIP analysis workflow. The npm CLI is not yet
-published.
+dashboard, and existing ZIP analysis workflow. The npm CLI is published;
+check npm for available versions.
 
 See the [local dashboard setup](../README.md#local-dashboard) for the required
 loopback-bound Java server, project index, token, and Ollama configuration.
