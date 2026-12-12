@@ -1,6 +1,6 @@
 {
   "name": "@appu_chippo/explainit",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Local developer intelligence CLI powered by Java and Ollama",
   "license": "MIT",
   "repository": {

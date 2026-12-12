@@ -53,6 +53,7 @@ function Landing({ navigate }: { navigate: (page: Page) => void }) {
     <section className="section wrap split" id="privacy"><div><div className="eyebrow">03 / BUILT ON TRUST</div><h2>Your code.<br/><em>Your context.</em></h2><p>Local mode keeps project analysis and inference on your machine. The CLI asks for explicit approval before sending retrieved evidence to a hosted provider.</p><button className="text-link" onClick={()=>navigate('dashboard')}>Explore the local dashboard <ArrowRight size={16}/></button></div>
       <div className="terminal example"><div className="terminal-bar"><div className="dots"><b/><b/><b/></div><span>ILLUSTRATIVE EXAMPLE</span><Terminal size={14}/></div><pre><span>$</span> explainit{'\n\n'}Welcome to Explain-It.{'\n\n'}<span>&gt;</span> How does authentication work?{'\n\n'}Authentication is handled through:{'\n'}- SecurityConfig.java{'\n'}- JwtAuthenticationFilter.java{'\n'}- AuthService.java{'\n\n'}<small>[Source references]</small></pre><div className="example-note">Illustration only. Not output from a real project.</div></div>
     </section>
+    <section className="section wrap" id="repository"><div className="section-head"><div><div className="eyebrow">04 / PROJECT REPOSITORY</div><h2>Find Explain-It on GitHub.</h2><p>Explore the source code and documentation at afraa786/Explain-It.</p></div><a className="button secondary" href="https://github.com/afraa786/Explain-It" target="_blank" rel="noreferrer"><Github size={16}/> View repository <ArrowRight size={16}/></a></div></section>
   </>;
 }
 
