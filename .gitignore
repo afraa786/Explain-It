@@ -33,3 +33,9 @@ build/
 
 ### VS Code ###
 .vscode/
+
+.explainit/
+.claude/
+
+.explainit/
+.claude/
