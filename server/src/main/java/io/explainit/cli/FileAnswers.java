@@ -325,8 +325,10 @@ final class FileAnswers implements QuestionAnswerer {
     String explainSource(Path root, ProjectMap map, ProjectMap.Source source) throws IOException {
         String where = CodeViews.cite(source.path(), source.typeLine());
         String file = source.path().substring(source.path().lastIndexOf('/') + 1);
-        AnswerLayout layout = new AnswerLayout().text((file.startsWith(source.type() + ".") ? file : source.type())
-            + " is " + source.codeLines()
+        // Only where a file is named after its class does the class stand for the file.
+        boolean classes = file.matches(".*\\.(java|kt|cs)");
+        AnswerLayout layout = new AnswerLayout().text((!classes || file.startsWith(source.type() + ".") ? file
+            : source.type()) + " is " + source.codeLines()
             + " lines of code" + (source.packageName().isEmpty() ? "" : " in package " + source.packageName())
             + " " + where + ".");
         List<ProjectMap.Source> uses = source.uses().stream().map(use -> map.source(use.target())).toList();
@@ -351,16 +353,22 @@ final class FileAnswers implements QuestionAnswerer {
             }
         }
         List<List<String>> links = new ArrayList<>();
-        source.uses().stream().limit(4).forEach(use -> links.add(List.of(source.type(),
-            "-> " + map.source(use.target()).type(), CodeViews.cite(source.path(), use.line()))));
+        source.uses().stream().limit(4).forEach(use -> links.add(List.of(label(source),
+            "-> " + label(map.source(use.target())), CodeViews.cite(source.path(), use.line()))));
         map.usedBy(source.path()).stream().limit(4).forEach(user -> links.add(List.of(
-            map.source(user.target()).type(), "-> " + source.type(), CodeViews.cite(user.target(), user.line()))));
+            label(map.source(user.target())), "-> " + label(source), CodeViews.cite(user.target(), user.line()))));
         List<List<String>> imports = source.imports().stream()
             .filter(value -> uses.stream().noneMatch(used -> value.target().contains(used.type()))).limit(6)
             .map(value -> List.of(shorten(value.target(), 70), CodeViews.cite(source.path(), value.line())))
             .toList();
         layout.section("Imports", imports);
         return layout.section("How it fits together", links).build();
+    }
+
+    /** The class for languages that name files after them; otherwise the file's own name. */
+    private static String label(ProjectMap.Source source) {
+        String file = source.path().substring(source.path().lastIndexOf('/') + 1);
+        return file.matches(".*\\.(java|kt|cs)") ? source.type() : file.replaceAll("\\.[^.]+$", "");
     }
 
     private String how(Path root, String question) throws IOException {

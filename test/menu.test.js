@@ -56,9 +56,10 @@ async function session(choices, answers, extra = {}) {
 }
 
 test('each option runs its command; an empty path means the current folder', async () => {
-  const s = await session(['scan', 'index', 'chat', 'doctor', 'help'], ['', 'sub dir', '"quoted"']);
+  const s = await session(['scan', 'index', 'chat', 'doctor', 'setup', 'help'], ['', 'sub dir', '"quoted"']);
   assert.deepEqual(s.commands, [['scan', s.cwd], ['index', path.join(s.cwd, 'sub dir')],
-    ['chat', path.join(s.cwd, 'quoted')], ['doctor'], ['--help']]);
+    ['chat', path.join(s.cwd, 'quoted')], ['doctor'], ['setup'], ['--help']]);
+  assert.equal(s.questions.length, 3);
 });
 
 test('a bad folder or a cancelled prompt runs nothing', async () => {

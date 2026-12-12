@@ -16,7 +16,7 @@ final class ModelRewrite {
     static final String HEADING = "Plain-language summary by the model (not verified; the facts above are):";
     private static final int MAX_FACT_BYTES = 3800;
     private static final String SYSTEM = """
-        Rewrite the facts as 3 to 5 short plain sentences for a developer. Use only what the facts
+        Rewrite the facts as at most 4 short plain sentences, under 700 characters, for a developer. Use only what the facts
         say. Name no language, framework, technology or class that the facts do not name. Start every
         sentence with "The", "It" or "This". No preamble, no lists, no headings, no file paths, no line
         numbers.""";

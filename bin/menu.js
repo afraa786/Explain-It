@@ -9,6 +9,7 @@ const ITEMS = [
   { id: 'index', label: 'Index a projects folder' },
   { id: 'chat', label: 'Chat about my projects' },
   { id: 'doctor', label: 'Check setup (doctor)' },
+  { id: 'setup', label: 'Set up optional models' },
   { id: 'help', label: 'Help' },
   { id: 'quit', label: 'Quit' }
 ];
@@ -60,7 +61,7 @@ async function runMenu({ choose, prompt, execute, print, cwd = process.cwd(),
   for (;;) {
     const choice = await choose(ITEMS);
     if (choice === 'quit') return 0;
-    if (choice === 'doctor') { execute(['doctor']); continue; }
+    if (choice === 'doctor' || choice === 'setup') { execute([choice]); continue; }
     if (choice === 'help') { execute(['--help']); continue; }
 
     const answer = await prompt(`Folder path [${cwd}]: `);

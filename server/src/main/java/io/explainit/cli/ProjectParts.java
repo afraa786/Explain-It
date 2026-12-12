@@ -424,7 +424,9 @@ final class ProjectParts {
                 String part = partOf(file.getKey(), parts);
                 if (part.equals(route.part())) continue;
                 for (int i = 0; i < file.getValue().size() && found.size() < 4; i++) {
-                    if (!call.matcher(file.getValue().get(i)).find() || !said.add(part + route.path())) continue;
+                    // A part declaring a route of the same name is not calling anybody's.
+                    if (ROUTE.matcher(file.getValue().get(i)).find()
+                        || !call.matcher(file.getValue().get(i)).find() || !said.add(part + route.path())) continue;
                     found.add(new Fact(part + " calls " + route.path() + " of " + route.part(),
                         CodeViews.cite(file.getKey(), i + 1) + CodeViews.cite(route.file(), route.line())));
                 }

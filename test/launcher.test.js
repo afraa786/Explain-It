@@ -66,11 +66,12 @@ test('doctor prints a pass/fail line with the fix when Java is missing or old', 
   }
 });
 
-test('postinstall only prints the doctor reminder and succeeds', () => {
-  assert.doesNotMatch(manifest.scripts.postinstall, /http|curl|fetch|spawn|exec|require/);
+test('postinstall only prints a one-line reminder and succeeds', () => {
+  assert.doesNotMatch(manifest.scripts.postinstall, /http|curl|fetch|spawn|exec|require|pull|ollama/);
   const result = spawnSync(manifest.scripts.postinstall, { shell: true, encoding: 'utf8' });
   assert.equal(result.status, 0);
-  assert.equal(result.stdout.trim(), "Run 'explainit doctor' to check your setup.");
+  assert.equal(result.stdout.trim(),
+    'Run explainit doctor to check your setup; run explainit setup for optional extras');
 });
 
 test('reports missing bundled files and propagates Java failure', () => {

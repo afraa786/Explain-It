@@ -161,7 +161,7 @@ class AskCommandTest {
                 new CodeIndexService(), new ProjectDiscoveryService(), service(inference),
                 new DoctorCommand(inference, () -> true, () -> "small"), false);
             assertEquals(0, repl.run());
-            assertTrue(replOutput.toString().contains("Configured model: small"));
+            assertTrue(replOutput.toString().contains("Chat model small: installed"));
             assertTrue(replOutput.toString().contains("src/AuthService.java:1-3"));
             assertEquals("small", new ObjectMapper().readTree(prompt.get()).path("model").stringValue());
 

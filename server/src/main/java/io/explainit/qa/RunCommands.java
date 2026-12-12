@@ -148,7 +148,8 @@ public final class RunCommands {
         if (!Files.isDirectory(directory)) return;
         List<Path> scripts;
         try (var entries = Files.list(directory)) {
-            scripts = entries.filter(path -> path.toString().endsWith(".py")).sorted().limit(200).toList();
+            scripts = entries.filter(path -> path.toString().endsWith(".py")
+                && !path.getFileName().toString().matches("(test_.*|.*_test|conftest)\\.py")).sorted().limit(200).toList();
         }
         for (Path script : scripts) {
             String name = script.getFileName().toString();
@@ -168,6 +169,13 @@ public final class RunCommands {
             } else if (main > 0) {
                 commands.add("python " + name + "  " + cite(prefix + name, main));
             }
+        }
+        // A web app kept in a package is served by name, not run as a script.
+        List<String> packaged = lines(directory.resolve("app"), "main.py");
+        int served = lineWith(packaged, "= FastAPI(");
+        if (served > 0 && lines(directory, "requirements.txt").stream().anyMatch(line -> line.startsWith("uvicorn"))) {
+            commands.add("uvicorn app.main:" + packaged.get(served - 1).split("=")[0].strip() + "  "
+                + cite(prefix + "app/main.py", served));
         }
     }
 

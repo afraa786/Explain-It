@@ -161,6 +161,33 @@ class ProjectShapeTest {
     }
 
     @Test
+    void aRouteDeclaredByBothPartsIsNotACall() throws Exception {
+        write("one/serve.py", "@app.get(\"/health\")\ndef health():\n    return 1\n");
+        write("two/serve.py", "@app.get(\"/health\")\ndef health():\n    return 1\n");
+        var map = io.explainit.qa.ProjectMap.load(root);
+        assertEquals(List.of(), ProjectParts.calls(root, map, List.of("one", "two")));
+    }
+
+    @Test
+    void aBracketedRouteFolderIsStillCited() throws Exception {
+        write("package.json", "{\n  \"name\": \"site\"\n}\n");
+        write("src/app/item/[id]/page.tsx", "export default function ItemPage() {\n  return null;\n}\n");
+        String text = ask("explain page.tsx");
+        assertTrue(text.contains("] src/app/item/[id]/page.tsx:1"), text);
+        assertFalse(text.contains("[src/app"), text);
+    }
+
+    @Test
+    void aTestScriptIsNoWayToRunTheProject() throws Exception {
+        write("requirements.txt", "fastapi\nuvicorn\n");
+        write("test_flow.py", "if __name__ == \"__main__\":\n    pass\n");
+        write("app/main.py", "from fastapi import FastAPI\napp = FastAPI()\n");
+        String text = ask("how do i run it");
+        assertFalse(text.contains("test_flow"), text);
+        assertTrue(text.contains("uvicorn app.main:app"), text);
+    }
+
+    @Test
     void romanisedHindiIsUnderstoodWithoutAModel() throws Exception {
         twoPartsOneUndescribed();
         for (var one : List.of(java.util.Map.entry("ye project kya karta hai", "PROJECT_OVERVIEW"),

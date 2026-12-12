@@ -26,14 +26,54 @@ explainit scan C:\path\to\your\projects
 explainit chat C:\path\to\your\projects
 ```
 
-`doctor` checks Java, Ollama at `127.0.0.1:11434`, the chat model and
-`nomic-embed-text`, and prints the command that fixes anything missing. It
-installs and downloads nothing. To add the models later:
+`doctor` installs and downloads nothing. Java is the only requirement; the rest
+is optional, and `scan` and `chat` work without it.
+
+| `doctor` checks | | Adds | Size |
+| --- | --- | --- | --- |
+| Java 17 or newer | required, `[FAIL]` if missing | runs Explain-It | |
+| Ollama at `127.0.0.1:11434` | optional | runs the local models | |
+| `nomic-embed-text` | optional | better understanding of vague questions | about 270 MB |
+| `llama3.1:8b` | optional | AI-written wording | about 5 GB |
+
+A missing optional item is shown as `[OPTIONAL]`, never `[FAIL]`, and `doctor`
+still exits with code 0. It exits with 1 when Java is too old and 2 when a model
+setting is not a valid local model name.
+
+## Optional extras
 
 ```
-ollama pull llama3.1:8b
-ollama pull nomic-embed-text
+explainit setup
 ```
+
+`setup` runs the same checks, then asks before each missing item:
+
+```
+Download nomic-embed-text (about 270 MB)? [Y/n]
+Download llama3.1:8b (about 5 GB)? [y/N]
+```
+
+It runs `ollama pull` with its progress visible, then checks again. Nothing is
+downloaded without a yes or a flag, and no input counts as no.
+
+| Option | Meaning |
+| --- | --- |
+| `--yes` | Take the default answers: the embedding model yes, the chat model no |
+| `--with-chat-model` | Also download the chat model (about 5 GB) |
+
+If Ollama is not installed, `setup` prints how to install it:
+
+- Windows: `winget install -e --id Ollama.Ollama`. `setup` offers to run it, and
+  does so only after you type `y`; `--yes` does not count.
+- macOS: `brew install ollama`
+- Linux: `curl -fsSL https://ollama.com/install.sh | sh`, the command from
+  [ollama.com/download](https://ollama.com/download). It is only printed.
+
+If Ollama is installed but not running, `setup` offers to start it on Windows
+(`ollama serve` in a minimized window) and prints the command elsewhere.
+
+The first time `scan` or `chat` finds the embedding model missing, it prints one
+tip about `setup`. It is shown once per machine, and never with `--json`.
 
 ## The menu
 
@@ -44,11 +84,12 @@ Run `explainit` alone in a terminal for an arrow-key menu (up, down, Enter):
   Index a projects folder
   Chat about my projects
   Check setup (doctor)
+  Set up optional models
   Help
   Quit
 ```
 
-It asks for a folder; an empty answer means the current one.
+Scan, index and chat ask for a folder; an empty answer means the current one.
 
 ## Commands
 
@@ -56,6 +97,7 @@ It asks for a folder; an empty answer means the current one.
 | --- | --- |
 | `explainit` | The menu |
 | `explainit doctor` | Check the local setup |
+| `explainit setup` | Download the optional models, asking before each |
 | `explainit scan <folder>` | Technology inventory of every project in a folder (`--json` for JSON) |
 | `explainit chat <folder>` | Ask about those projects and their code |
 | `explainit index <folder>` | Build the search index used by `ask` (`--verbose` lists skipped files) |
@@ -131,6 +173,8 @@ than `llama3.1:8b`.
 - `index` stores its index in each project's `.explainit` folder.
 - `scan` keeps its latest result in `.explainit` in the current directory, so
   run `projects` and `profile` from the same place.
+- The "setup tip shown" marker is `explainit\setup-tip-shown` under
+  `%LOCALAPPDATA%` (elsewhere `~/.config`).
 - Add `.explainit/` to your Git ignore rules.
 
 ## Scanning large folders
@@ -263,8 +307,8 @@ By default Explain-It uses the local Ollama HTTP API; no API key or paid service
 is required. Install [Ollama](https://ollama.com/download), and start it on the
 default loopback address (`ollama serve` if it is not already running).
 The default chat model is `llama3.1:8b`; any local GGUF instruct model that fits
-your RAM or GPU can be selected. Explain-It never downloads a model. In
-PowerShell:
+your RAM or GPU can be selected. Only `explainit setup` downloads a model, and
+only when you agree. To use another chat model, in PowerShell:
 
 ```powershell
 $model = "YOUR_LOCAL_MODEL"
@@ -337,7 +381,7 @@ The Java embedding client is separate from the chat model. Its default is
 `nomic-embed-text` with 768 dimensions; set `EXPLAINIT_EMBEDDING_MODEL` to
 choose another local model. Other dimensions can be supplied through the Java
 `EmbeddingConfiguration` API. Models are never downloaded automatically.
-If desired, install the recommended model yourself with
+If desired, install the recommended model with `explainit setup` or
 `ollama pull nomic-embed-text`. Document and query inputs use
 `search_document: ` and `search_query: ` respectively.
 

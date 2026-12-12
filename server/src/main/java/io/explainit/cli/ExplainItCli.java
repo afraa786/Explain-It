@@ -71,16 +71,23 @@ public final class ExplainItCli implements Callable<Integer> {
         return run(
             args,
             new PrintWriter(System.out, true),
-            new PrintWriter(System.err, true)
+            new PrintWriter(System.err, true),
+            FirstRunTip::show
         );
     }
 
     static int run(String[] args, PrintWriter out, PrintWriter err) {
+        return run(args, out, err, ignored -> { });
+    }
+
+    private static int run(String[] args, PrintWriter out, PrintWriter err,
+                           java.util.function.Consumer<PrintWriter> tip) {
         CommandLine commandLine = commandLine(
             // Capped like sub-projects; --project-timeout is enforced by the scan itself.
             BoundedScan.service(java.time.Duration.ofDays(1)),
             scanCache()
         );
+        ((ScanCommand) commandLine.getSubcommands().get("scan").getCommand()).afterScan(tip);
         commandLine.setOut(out);
         commandLine.setErr(err);
         return commandLine.execute(args);
@@ -116,6 +123,10 @@ public final class ExplainItCli implements Callable<Integer> {
         commandLine.addSubcommand(
             "doctor",
             new DoctorCommand()
+        );
+        commandLine.addSubcommand(
+            "setup",
+            new SetupCommand()
         );
         commandLine.addSubcommand(
             "ask",

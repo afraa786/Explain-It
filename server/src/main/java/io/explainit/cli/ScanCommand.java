@@ -48,6 +48,13 @@ public final class ScanCommand implements Callable<Integer> {
     private final ProjectScanService scanService;
     private final ScanCacheService cacheService;
 
+    /** What to say after a scan a person reads; never used for --json. */
+    private java.util.function.Consumer<PrintWriter> afterScan = out -> { };
+
+    void afterScan(java.util.function.Consumer<PrintWriter> action) {
+        this.afterScan = action;
+    }
+
     public ScanCommand() {
         this(new ProjectScanService(), new ScanCacheService());
     }
@@ -141,6 +148,7 @@ public final class ScanCommand implements Callable<Integer> {
         if (summary.getAnalyzableCount() == 0) {
             out.println("No analyzable projects were found; the empty scan was saved.");
         }
+        afterScan.accept(out);
         return 0;
     }
 

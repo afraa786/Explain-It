@@ -134,7 +134,7 @@ final class StaticSite {
         int count = site.pages().size();
         AnswerLayout layout = new AnswerLayout().text("This looks like " + (site.saved() ? "a web page saved from a browser"
             : "a static web site") + ": " + count + (count == 1 ? " page" : " pages")
-            + ", with no build manifest and no program code.");
+            + ", with no build manifest.");
         Map<String, List<String>> rows = new LinkedHashMap<>();
         for (Page page : site.pages()) {
             String title = page.title().isEmpty() ? "untitled page" : page.title();

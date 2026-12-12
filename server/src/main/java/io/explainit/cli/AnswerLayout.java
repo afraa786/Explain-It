@@ -18,7 +18,8 @@ final class AnswerLayout {
     static final String SOURCES = "Sources (read from project files, no model):";
     static final int WIDTH = 96;
     /** "[path:from-to]", as every part of the application writes a citation. */
-    private static final Pattern CITATION = Pattern.compile("\\[([^\\[\\]\\n:]+):(\\d+)-(\\d+)\\]");
+    private static final Pattern CITATION = Pattern.compile(
+        "\\[((?:[^\\[\\]\\n:]|\\[[^\\[\\]\\n:]*\\])+):(\\d+)-(\\d+)\\]");
 
     private final Map<String, Integer> numbers = new LinkedHashMap<>();
     private final List<Set<Integer>> lines = new ArrayList<>();

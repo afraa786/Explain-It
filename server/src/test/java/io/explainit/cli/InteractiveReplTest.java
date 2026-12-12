@@ -48,7 +48,7 @@ class InteractiveReplTest {
         InteractiveRepl repl = repl(root, input, index, inference, answerer, out, err);
         assertEquals(0, repl.run());
         assertTrue(out.toString().contains("Index: COMPLETE"));
-        assertTrue(out.toString().contains("Local inference: ready"));
+        assertTrue(out.toString().contains("Ready: scan and chat work."));
         assertTrue(out.toString().contains("/status"));
         assertTrue(out.toString().contains("src/Login.java:1-1"));
         assertTrue(out.toString().contains("Conversation context cleared"));

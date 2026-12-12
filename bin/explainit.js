@@ -23,9 +23,9 @@ function run(args, options = {}) {
     }
   };
   const doctorFailure = () => {
-    if (args[0] !== 'doctor') return;
+    if (args[0] !== 'doctor' && args[0] !== 'setup') return;
     error('[FAIL] Java 17+');
-    error('  Fix: install Java 17 or newer from https://adoptium.net/ then run: explainit doctor');
+    error(`  Fix: install Java 17 or newer from https://adoptium.net/ then run: explainit ${args[0]}`);
   };
   const version = spawn(java, ['-version'], {
     encoding: 'utf8',

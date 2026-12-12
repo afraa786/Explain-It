@@ -1,6 +1,6 @@
 {
   "name": "@appu_chippo/explainit",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Local developer intelligence CLI powered by Java and Ollama",
   "license": "MIT",
   "repository": {
@@ -25,7 +25,7 @@
     "build": "node scripts/build.js",
     "test": "node --test test/launcher.test.js test/menu.test.js",
     "sync-version": "node scripts/version.js",
-    "postinstall": "node -e \"console.log('Run \\'explainit doctor\\' to check your setup.')\"",
+    "postinstall": "node -e \"console.log('Run explainit doctor to check your setup; run explainit setup for optional extras')\"",
     "prepack": "npm run build"
   }
 }

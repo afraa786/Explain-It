@@ -76,6 +76,7 @@ public final class ChatCommand implements Callable<Integer> {
             () -> LocalInferenceConfiguration.fromEnvironment().model()))), new InputStreamReader(System.in),
             () -> preflight(System.getenv(), new OllamaClient()), IndexCommand::new);
         this.startup = (out, files) -> {
+            FirstRunTip.show(out);
             warmModel(out);
             prepare(files);
             background(files);

@@ -125,6 +125,27 @@ class ScanLimitsTest {
         return uses.get(0).path("evidence").stringValue();
     }
 
+    @Test
+    void theSetupTipFollowsAReadableScanButNeverJson() throws Exception {
+        write("app/package.json", "{}");
+        ScanCommand scan = new ScanCommand(BoundedScan.service(java.time.Duration.ofMinutes(10)),
+            new ScanCacheService(temp.resolve("cache")));
+        scan.afterScan(writer -> writer.println(FirstRunTip.TEXT));
+        StringWriter json = new StringWriter();
+        CommandLine command = new CommandLine(scan).setOut(new PrintWriter(json, true));
+        assertEquals(0, command.execute("--json", temp.resolve("app").toString()));
+        assertFalse(json.toString().contains(FirstRunTip.TEXT));
+        new ObjectMapper().readTree(json.toString());
+
+        ScanCommand readable = new ScanCommand(BoundedScan.service(java.time.Duration.ofMinutes(10)),
+            new ScanCacheService(temp.resolve("cache")));
+        readable.afterScan(writer -> writer.println(FirstRunTip.TEXT));
+        StringWriter text = new StringWriter();
+        assertEquals(0, new CommandLine(readable).setOut(new PrintWriter(text, true))
+            .execute(temp.resolve("app").toString()));
+        assertTrue(text.toString().contains(FirstRunTip.TEXT), text.toString());
+    }
+
     private JsonNode scan(String folder) throws Exception {
         StringWriter out = new StringWriter();
         CommandLine command = new CommandLine(new ScanCommand(BoundedScan.service(java.time.Duration.ofMinutes(10)),
