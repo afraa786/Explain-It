@@ -6,10 +6,10 @@
 
 Explain-It is distributed under the MIT License; see [LICENSE](LICENSE).
 
-The CLI requires Node.js 18 or newer and Java 17 or newer. After this package
-is published, install it with `npm install -g @appu_chippo/explainit`. For an unpublished
-local build, use `npm pack` from the repository root, then install the resulting
-archive with `npm install -g .\afraa786-explainit-0.1.0.tgz` (use `./` on macOS/Linux).
+The CLI requires Node.js 18 or newer and Java 17 or newer. Install the latest
+published version with `npm install -g @appu_chippo/explainit`. For a local
+build, use `npm pack` from the repository root, then install the resulting
+archive with `npm install -g .\appu_chippo-explainit-0.1.1.tgz` (use `./` on macOS/Linux).
 The archive includes the Java CLI and runtime dependencies; installed users do
 not need Maven or a source checkout. npm creates the Windows `.cmd` and
 PowerShell launchers. Uninstall with `npm uninstall -g @appu_chippo/explainit`.
