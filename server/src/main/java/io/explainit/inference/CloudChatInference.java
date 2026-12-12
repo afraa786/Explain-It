@@ -21,6 +21,20 @@ public final class CloudChatInference implements ChatInference {
     @Override
     public Reply inferJson(String ignored, List<LocalInference.Message> messages)
         throws InferenceException, InterruptedException {
+        return complete(messages, 0);
+    }
+
+    @Override
+    public Reply retryJson(String ignored, List<LocalInference.Message> messages, double temperature)
+        throws InferenceException, InterruptedException {
+        return complete(messages, temperature);
+    }
+
+    private Reply complete(List<LocalInference.Message> messages, double temperature)
+        throws InferenceException, InterruptedException {
+        if (!Double.isFinite(temperature) || temperature < 0 || temperature > 1) {
+            throw new IllegalArgumentException("Temperature must be between 0 and 1.");
+        }
         if (messages == null || messages.isEmpty() || messages.stream().anyMatch(Objects::isNull)) {
             throw new IllegalArgumentException("At least one valid message is required.");
         }
@@ -35,7 +49,7 @@ public final class CloudChatInference implements ChatInference {
             .collect(java.util.stream.Collectors.joining("\n"));
         JsonNode response = transport.post("chat/completions",
             Map.of("model", config.chatModel(), "messages", requestMessages, "stream", false,
-                "temperature", 0, "max_tokens", 768, "response_format", Map.of("type", "json_object")), reviewText);
+                "temperature", temperature, "max_tokens", 768, "response_format", Map.of("type", "json_object")), reviewText);
         JsonNode choices = response.path("choices");
         if (!response.path("model").isString() || !config.chatModel().equals(response.path("model").stringValue())
             || !choices.isArray() || choices.size() != 1) throw CloudTransport.malformed();

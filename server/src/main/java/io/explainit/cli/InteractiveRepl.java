@@ -79,7 +79,7 @@ final class InteractiveRepl {
         CodeIndexService index = new CodeIndexService();
         HybridEvidenceRetriever retriever = HybridEvidenceRetriever.create(index);
         QuestionAnswerer answerer = new GroundedAnswerService(
-            retriever, (model, messages) -> InferenceProviders.chat().inferJson(model, messages),
+            retriever, InferenceProviders.chat(),
             () -> LocalInferenceConfiguration.fromEnvironment().model());
         return new InteractiveRepl(input, out, err, Path.of("."), index,
             new ProjectDiscoveryService(), answerer, new DoctorCommand(), true,
@@ -247,10 +247,10 @@ final class InteractiveRepl {
                 if (history.size() > MAX_TURNS) history.remove(0);
             }
         } catch (IndexUnavailableException e) {
-            err.println("ERROR: " + e.getMessage() + " Run /index; a corrupt index may need manual backup and removal.");
+            err.println("ERROR: " + e.getMessage() + " Run /index and resolve any reported errors.");
         } catch (InferenceException e) {
             err.println("ERROR: Inference failed: " + e.getMessage());
-            err.println("Check provider configuration or run /status and explainit doctor for Ollama.");
+            err.println(SetupHint.chat(e));
         } catch (IllegalArgumentException e) {
             err.println("ERROR: " + e.getMessage());
             err.println("Check the selected provider and model configuration, then restart Explain-It.");

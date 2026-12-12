@@ -45,6 +45,43 @@ class IndexEvidenceRetrieverTest {
     }
 
     @Test
+    void architectureQuestionRetrievesVerifiedStructuralEvidence() throws Exception {
+        Path root = project("architecture", "Controller.java",
+            "import sample.Service;\nclass Controller {\n    Service service;\n}\n");
+        Files.writeString(root.resolve("src/Service.java"), "package sample;\nclass Service {}\n");
+        assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
+        EvidenceRetriever retriever = new IndexEvidenceRetriever(new CodeIndexService());
+        EvidenceRetriever.Result result = retriever.retrieve(root, "what is the architecture of this project?");
+        assertTrue(result.snippets().stream().anyMatch(snippet ->
+            snippet.path().equals("src/Controller.java") && snippet.content().contains("import sample.Service;")));
+        Files.writeString(root.resolve("src/Controller.java"), "class Changed {}\n");
+        EvidenceRetriever.Result stale = retriever.retrieve(root, "what is the architecture of this project?");
+        assertTrue(stale.snippets().stream().noneMatch(snippet -> snippet.path().equals("src/Controller.java")));
+        assertTrue(stale.warnings().stream().anyMatch(warning -> warning.contains("changed")));
+    }
+
+    @Test
+    void structureQuestionsIncludeManifestAndEntryEvidenceWithoutIndexingAstro() throws Exception {
+        Path root = tempDir.resolve("site");
+        Files.createDirectories(root.resolve("src/pages"));
+        Files.writeString(root.resolve("package.json"), "{\n  \"scripts\": { \"dev\": \"astro dev\" }\n}\n");
+        Files.writeString(root.resolve("astro.config.mjs"), "export default {};\n");
+        Files.writeString(root.resolve("src/pages/index.astro"), "---\nimport Home from '../Home.js';\n---\n<Home />\n");
+        Files.writeString(root.resolve("src/Home.js"), "export default function Home() {}\n");
+        Files.writeString(root.resolve(".env"), "SECRET=do-not-expose\n");
+        assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
+        var result = new IndexEvidenceRetriever(new CodeIndexService())
+            .retrieve(root, "What are the entry points of this project?");
+        assertTrue(result.snippets().stream().anyMatch(s -> s.path().equals("package.json")
+            && s.content().contains("\"scripts\"")));
+        assertTrue(result.snippets().stream().anyMatch(s -> s.path().equals("astro.config.mjs")));
+        assertTrue(result.snippets().stream().anyMatch(s -> s.path().equals("src/pages/index.astro")
+            && s.content().contains("import Home")));
+        assertTrue(result.snippets().stream().noneMatch(s -> s.content().contains("do-not-expose")));
+        assertTrue(result.warnings().stream().anyMatch(s -> s.contains("not indexed")));
+    }
+
+    @Test
     void excludesChangedAndMissingFilesAndReportsStaleness() throws Exception {
         Path root = project("stale", "Login.java", "class Login { void login() {} }\n");
         new CodeIndexService().index(root);

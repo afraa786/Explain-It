@@ -43,7 +43,7 @@ class SemanticIndexCommandTest {
         assertTrue(Files.isRegularFile(root.resolve(".explainit/code-index.sqlite")));
         assertTrue(out.toString().contains("failures=1"));
         assertTrue(err.toString().contains("lexical index remains available"));
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         when(inference.completeJson(eq("chat"), anyList())).thenReturn(
             "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
                 + "\"text\":\"class Main {}\",\"citations\":[\"src/Main.java:1-1\"]}]}");
@@ -78,6 +78,23 @@ class SemanticIndexCommandTest {
         assertEquals(1, command(new StringWriter(), new StringWriter(), semantic)
             .execute("--retry-embeddings", root.toString()));
         assertEquals(1, calls.get());
+    }
+
+    @Test
+    void skippedAssetsDoNotPreventSemanticIndexing() throws Exception {
+        Path root = project("assets");
+        Files.write(root.resolve("src/image.png"), new byte[] {(byte) 0xff, 0});
+        Files.writeString(root.resolve("src/Page.astro"), "<main>Hello</main>");
+        AtomicInteger calls = new AtomicInteger();
+        SemanticIndexer semantic = (directory, projectId, progress) -> {
+            calls.incrementAndGet();
+            return new SemanticIndexer.Progress(1, 0, 1);
+        };
+        StringWriter out = new StringWriter();
+        assertEquals(0, command(out, new StringWriter(), semantic).execute(root.toString()));
+        assertEquals(1, calls.get());
+        assertTrue(out.toString().contains("unsupported=1 binary=1"));
+        assertTrue(out.toString().contains("failures=0"));
     }
 
     @Test

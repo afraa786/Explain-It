@@ -41,7 +41,7 @@ class AskCommandTest {
     void asksUsingPersistedIndexAndReportsCitedAnswer() throws Exception {
         Path root = project();
         assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         when(inference.completeJson(eq("small"), anyList())).thenReturn(
             "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
                 + "\"text\":\"class Login {\",\"citations\":[\"src/Login.java:1-3\"]},"
@@ -63,7 +63,7 @@ class AskCommandTest {
         LocalEmbedding embedding = mock(LocalEmbedding.class);
         when(embedding.identity()).thenThrow(new InferenceException(
             InferenceException.Reason.UNAVAILABLE, "Ollama unavailable"));
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         when(inference.completeJson(eq("small"), anyList())).thenReturn(
             "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
                 + "\"text\":\"class Login {\",\"citations\":[\"src/Login.java:1-3\"]}]}");
@@ -80,7 +80,7 @@ class AskCommandTest {
     @Test
     void missingIndexAndInferenceFailureHaveActionableErrors() throws Exception {
         Path root = project();
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         StringWriter missing = new StringWriter();
         assertEquals(1, cli(service(inference), new StringWriter(), missing)
             .execute("ask", "--project", root.toString(), "login"));
@@ -97,9 +97,10 @@ class AskCommandTest {
         when(inference.completeJson(eq("small"), anyList())).thenThrow(
             new InferenceException(InferenceException.Reason.CONTEXT_LIMIT, "Ask a shorter question."));
         StringWriter overflow = new StringWriter();
-        assertEquals(1, cli(service(inference), new StringWriter(), overflow)
+        assertEquals(1, cli(service(inference), overflow, new StringWriter())
             .execute("ask", "--project", root.toString(), "login"));
         assertTrue(overflow.toString().contains("shorter question"));
+        assertTrue(overflow.toString().contains("Unverified evidence"));
     }
 
     @Test
@@ -142,7 +143,12 @@ class AskCommandTest {
             assertTrue(prompt.get().contains("src/AuthService.java:1-3"));
             JsonNode request = new ObjectMapper().readTree(prompt.get());
             assertEquals("small", request.path("model").stringValue());
-            assertEquals("json", request.path("format").stringValue());
+            assertEquals("object", request.path("format").path("type").stringValue());
+            JsonNode statement = request.path("format").path("properties").path("statements").path("items");
+            assertEquals(5, request.path("format").path("properties").path("statements").path("maxItems").intValue());
+            assertEquals(2, statement.path("properties").path("citations").path("maxItems").intValue());
+            assertTrue(statement.path("properties").path("citations").path("items").path("enum").toString()
+                .contains("E1"));
             assertEquals(0, request.path("options").path("temperature").intValue());
             assertTrue(prompt.get().getBytes(StandardCharsets.UTF_8).length < 10000);
             assertTrue(out.toString().contains("Confirmed source: class Login { [src/Login.java:1-3]"));
@@ -163,8 +169,10 @@ class AskCommandTest {
             StringWriter staleOutput = new StringWriter();
             assertEquals(1, cli(service(inference), staleOutput, new StringWriter())
                 .execute("ask", "--project", root.toString(), "How do Login and AuthService handle login?"));
-            assertFalse(prompt.get().contains("src/AuthService.java:1-3"));
-            assertTrue(staleOutput.toString().contains("could not be validated"));
+            JsonNode lastRequest = new ObjectMapper().readTree(prompt.get());
+            String evidence = lastRequest.path("messages").get(1).path("content").stringValue();
+            assertFalse(evidence.contains("src/AuthService.java:1-3"));
+            assertTrue(staleOutput.toString().contains("Could not produce a verified answer"));
         } finally {
             server.stop(0);
         }

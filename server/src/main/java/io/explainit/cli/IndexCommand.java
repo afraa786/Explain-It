@@ -60,9 +60,13 @@ public final class IndexCommand implements Callable<Integer> {
         CodeIndexResult result = service.index(root);
         out.printf("Index status: %s%n", result.getStatus());
         int files = 0;
+        long indexedFiles = 0;
         int symbols = 0;
         for (IndexedProject project : result.getProjects()) {
             files += project.getFiles().size();
+            indexedFiles += project.getFiles().stream()
+                .filter(file -> file.getStatus() != io.explainit.indexing.IndexedFileStatus.PARTIAL
+                    && file.getStatus() != io.explainit.indexing.IndexedFileStatus.UNSUPPORTED).count();
             symbols += project.getSymbols().size();
             out.printf("- %s [%s] - %s (files=%d symbols=%d)%n",
                 project.getName(), project.getRelativePath(), project.getStatus(),
@@ -71,6 +75,7 @@ public final class IndexCommand implements Callable<Integer> {
         long skipped = result.getIssues().stream().filter(issue ->
             issue.getCode() == CodeIndexIssue.Code.SENSITIVE_FILE_SKIPPED
                 || issue.getCode() == CodeIndexIssue.Code.UNSUPPORTED_FILE
+                || issue.getCode() == CodeIndexIssue.Code.BINARY_FILE_SKIPPED
                 || issue.getCode() == CodeIndexIssue.Code.FILE_UNREADABLE
                 || issue.getCode() == CodeIndexIssue.Code.SYMBOLIC_LINK_SKIPPED
                 || issue.getCode() == CodeIndexIssue.Code.MAX_TEXT_FILE_SIZE_EXCEEDED
@@ -79,12 +84,19 @@ public final class IndexCommand implements Callable<Integer> {
             result.getProjects().size(), files, symbols, result.getNewFiles().size(),
             result.getChangedFiles().size(), result.getUnchangedFiles().size(),
             result.getDeletedFiles().size(), skipped);
+        out.printf("Source summary: indexed=%d unsupported=%d binary=%d unreadable=%d malformed=%d%n",
+            indexedFiles, countIssues(result, CodeIndexIssue.Code.UNSUPPORTED_FILE),
+            countIssues(result, CodeIndexIssue.Code.BINARY_FILE_SKIPPED),
+            countIssues(result, CodeIndexIssue.Code.FILE_UNREADABLE),
+            countIssues(result, CodeIndexIssue.Code.MALFORMED_SOURCE));
         for (CodeIndexIssue issue : result.getIssues()) {
             out.printf("  [%s] %s: %s%n", issue.getCode(), issue.getRelativePath(), issue.getMessage());
         }
         if (result.getStatus() == CodeIndexStatus.PARTIAL) {
             out.println("Partial results were not saved over the last complete index.");
+            out.println("Resolve the reported source or traversal errors and run index again.");
         }
+
         boolean failed = result.getStatus() == CodeIndexStatus.FAILED
             || result.getProjects().stream().anyMatch(project -> project.getStatus() == CodeIndexStatus.FAILED);
         if (result.getStatus() != CodeIndexStatus.COMPLETE) {
@@ -99,6 +111,7 @@ public final class IndexCommand implements Callable<Integer> {
             if (project.getFiles().isEmpty()) continue;
             SemanticIndexer.Progress[] latest = {new SemanticIndexer.Progress(0, 0, 0)};
             out.printf("Semantic indexing: %s [%s]%n", project.getName(), project.getRelativePath());
+            out.printf("Embedding %d files...%n", project.getFiles().size());
             out.flush();
             try {
                 Path relative = Path.of(project.getRelativePath());
@@ -121,6 +134,7 @@ public final class IndexCommand implements Callable<Integer> {
                 semanticFailures++;
                 err.printf("Semantic indexing skipped for %s: %s%n", project.getName(), e.getMessage());
                 err.println("The lexical index remains available. Retry with index --retry-embeddings <directory>.");
+                if (e instanceof InferenceException inference) err.println(SetupHint.embedding(inference));
                 err.flush();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
@@ -134,5 +148,11 @@ public final class IndexCommand implements Callable<Integer> {
         out.printf("Semantic summary: chunks=%d reused=%d generated=%d failures=%d%n",
             chunks, reused, generated, semanticFailures);
         return failed || (retryEmbeddings && semanticFailures > 0) ? 1 : 0;
+    }
+
+    private static long countIssues(CodeIndexResult result, CodeIndexIssue.Code code) {
+        return result.getIssues().stream().filter(issue -> issue.getCode() == code)
+            .map(issue -> String.valueOf(issue.getRelatedProjectId()) + "\0" + issue.getRelativePath())
+            .distinct().count();
     }
 }

@@ -285,7 +285,7 @@ class InteractiveReplTest {
     }
 
     private LocalInference readyModel() {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         try {
             when(inference.listModels()).thenReturn(List.of(new LocalInference.Model("small:latest", true)));
         } catch (InferenceException | InterruptedException e) {

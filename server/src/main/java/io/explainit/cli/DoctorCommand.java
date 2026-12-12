@@ -1,5 +1,6 @@
 package io.explainit.cli;
 
+import io.explainit.inference.EmbeddingConfiguration;
 import io.explainit.inference.InferenceException;
 import io.explainit.inference.LocalInference;
 import io.explainit.inference.LocalInferenceConfiguration;
@@ -19,7 +20,7 @@ import picocli.CommandLine.Option;
 import picocli.CommandLine.Spec;
 
 @Command(name = "doctor", mixinStandardHelpOptions = true,
-    description = "Check the local Ollama runtime and selected model.")
+    description = "Check Java, Ollama and required models. Installs nothing.")
 public final class DoctorCommand implements Callable<Integer> {
     @Option(names = "--model", description = "Local model name (overrides EXPLAINIT_MODEL).")
     private String selectedModel;
@@ -29,6 +30,7 @@ public final class DoctorCommand implements Callable<Integer> {
     private final Supplier<LocalInference> inference;
     private final Supplier<Boolean> executableOnPath;
     private final Supplier<String> configuredModel;
+    private final Supplier<String> embeddingModel = () -> EmbeddingConfiguration.fromEnvironment().model();
 
     public DoctorCommand() {
         this(OllamaClient::new, DoctorCommand::isOllamaOnPath,
@@ -49,7 +51,9 @@ public final class DoctorCommand implements Callable<Integer> {
     @Override
     public Integer call() {
         PrintWriter out = spec.commandLine().getOut();
-        out.println("Java runtime: " + Runtime.version());
+        int java = Runtime.version().feature();
+        out.println((java >= 17 ? "[PASS]" : "[FAIL]") + " Java runtime: " + Runtime.version() + " (17+ required)");
+        if (java < 17) out.println("  Fix: install Java 17+ from https://adoptium.net/");
         out.println("Ollama executable: " + (executableOnPath.get()
             ? "found on PATH" : "not found on PATH (it may be installed elsewhere)"));
         String model = selectedModel != null ? selectedModel : configuredModel.get();
@@ -58,7 +62,8 @@ public final class DoctorCommand implements Callable<Integer> {
             try {
                 LocalInference.validateModelName(model);
             } catch (IllegalArgumentException e) {
-                out.println("Configured model: invalid (" + e.getMessage() + ")");
+                out.println("[FAIL] Configured model: invalid (" + e.getMessage() + ")");
+                out.println("  Fix: set EXPLAINIT_MODEL to a local model name, or unset it.");
                 out.println("Local inference: not ready");
                 return 2;
             }
@@ -66,37 +71,47 @@ public final class DoctorCommand implements Callable<Integer> {
         out.println("Configured model: " + (configured ? model : "not set"));
         try {
             List<LocalInference.Model> models = inference.get().listModels();
-            out.println("Ollama runtime: available at 127.0.0.1:11434");
-            out.printf("Discovered models: %d (%d verified local GGUF)%n", models.size(),
-                models.stream().filter(LocalInference.Model::local).count());
+            out.println("[PASS] Ollama runtime: available at 127.0.0.1:11434");
+            boolean chat = false;
             if (!configured) {
-                out.println("Model availability: unknown");
-                out.println("Choose a local instruct model for your hardware and set EXPLAINIT_MODEL or use --model.");
+                out.println("[FAIL] Model availability: unknown");
+                out.println("  Fix: set EXPLAINIT_MODEL or use --model.");
             } else {
-                List<LocalInference.Model> matches = models.stream()
-                    .filter(value -> OllamaClient.matchesModel(model, value.name())).toList();
-                if (matches.isEmpty()) {
-                    out.println("Model availability: not downloaded");
-                    out.println("Download the selected local model explicitly: ollama pull " + model);
-                } else if (matches.stream().anyMatch(value -> !value.local())) {
-                    out.println("Model availability: not verified as local; remote and non-GGUF models are rejected.");
-                } else {
-                    out.println("Model availability: verified local");
-                    out.println("Local inference: ready");
-                    out.println("Ollama's cloud-disabled setting cannot be verified through its API.");
-                    return 0;
-                }
+                chat = checkModel(out, "Chat model " + model, model, models);
             }
+            String embedding = embeddingModel.get();
+            boolean semantic = checkModel(out, "Embedding model " + embedding, embedding, models);
+            out.println("Local inference: " + (chat ? "ready" : "not ready"));
+            if (chat) out.println("Ollama's cloud-disabled setting cannot be verified through its API.");
+            return java >= 17 && chat && semantic ? 0 : 1;
         } catch (InferenceException e) {
-            out.println("Ollama runtime: unavailable or invalid (" + e.getMessage() + ")");
+            out.println("[FAIL] Ollama runtime: unavailable or invalid (" + e.getMessage() + ")");
+            out.println("  Fix: install Ollama from https://ollama.com/download and start it with: ollama serve");
             out.println("Model availability: unknown");
-            out.println("Install Ollama from https://ollama.com/download and start it with ollama serve.");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             out.println("Ollama check was cancelled.");
         }
         out.println("Local inference: not ready");
         return 1;
+    }
+
+    private static boolean checkModel(PrintWriter out, String label, String model,
+                                      List<LocalInference.Model> models) {
+        List<LocalInference.Model> matches = models.stream()
+            .filter(value -> OllamaClient.matchesModel(model, value.name())).toList();
+        if (matches.isEmpty()) {
+            out.println("[FAIL] " + label + ": not downloaded");
+            out.println("  Fix: ollama pull " + model);
+            return false;
+        }
+        if (matches.stream().anyMatch(value -> !value.local())) {
+            out.println("[FAIL] " + label + ": not verified as local; remote and non-GGUF models are rejected.");
+            out.println("  Fix: choose a downloaded local GGUF model.");
+            return false;
+        }
+        out.println("[PASS] " + label + ": verified local");
+        return true;
     }
 
     private static boolean isOllamaOnPath() {

@@ -20,7 +20,7 @@ import tools.jackson.databind.ObjectMapper;
 public final class OllamaClient implements LocalInference {
     private static final URI DEFAULT_ENDPOINT = URI.create("http://127.0.0.1:11434");
     private static final int CONTEXT_TOKENS = 8192;
-    private static final int RESPONSE_TOKENS = 768;
+    private static final int RESPONSE_TOKENS = 1536;
     private final URI endpoint;
     private final HttpClient client;
     private final Duration statusTimeout;
@@ -87,16 +87,38 @@ public final class OllamaClient implements LocalInference {
 
     @Override
     public String complete(String model, List<Message> messages) throws InferenceException, InterruptedException {
-        return complete(model, messages, false);
+        return complete(model, messages, false, 0, null);
     }
 
     @Override
     public String completeJson(String model, List<Message> messages) throws InferenceException, InterruptedException {
-        return complete(model, messages, true);
+        return complete(model, messages, true, 0, null);
     }
 
-    private String complete(String model, List<Message> messages, boolean json)
+    @Override
+    public String completeJson(String model, List<Message> messages, double temperature)
         throws InferenceException, InterruptedException {
+        return complete(model, messages, true, temperature, null);
+    }
+
+    @Override
+    public String completeJson(String model, List<Message> messages, Map<String, Object> schema)
+        throws InferenceException, InterruptedException {
+        return complete(model, messages, true, 0, Objects.requireNonNull(schema));
+    }
+
+    @Override
+    public String completeJson(String model, List<Message> messages, double temperature, Map<String, Object> schema)
+        throws InferenceException, InterruptedException {
+        return complete(model, messages, true, temperature, Objects.requireNonNull(schema));
+    }
+
+    private String complete(String model, List<Message> messages, boolean json, double temperature,
+                            Map<String, Object> schema)
+        throws InferenceException, InterruptedException {
+        if (!Double.isFinite(temperature) || temperature < 0 || temperature > 1) {
+            throw new IllegalArgumentException("Temperature must be between 0 and 1.");
+        }
         LocalInference.validateModelName(model);
         Objects.requireNonNull(messages, "messages");
         if (messages.isEmpty() || messages.stream().anyMatch(Objects::isNull)) {
@@ -128,9 +150,9 @@ public final class OllamaClient implements LocalInference {
         payload.put("messages", payloadMessages);
         payload.put("stream", false);
         payload.put("options", json
-            ? Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS, "temperature", 0)
+            ? Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS, "temperature", temperature)
             : Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS));
-        if (json) payload.put("format", "json");
+        if (json) payload.put("format", schema == null ? "json" : schema);
         String body = mapper.writeValueAsString(payload);
         HttpRequest request = HttpRequest.newBuilder(endpoint.resolve("/api/chat"))
             .timeout(completionTimeout).header("Content-Type", "application/json")

@@ -10,6 +10,8 @@ import io.explainit.discovery.DiscoveredProject;
 import io.explainit.discovery.DiscoveryStatus;
 import io.explainit.discovery.ProjectDiscoveryResult;
 import io.explainit.discovery.ProjectDiscoveryService;
+import io.explainit.util.FileScanResult;
+import io.explainit.util.FileTraversal;
 import java.io.IOException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -76,6 +78,7 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
         Set<String> original = termsLimited
             ? new LinkedHashSet<>(questionTerms.stream().limit(32).toList()) : questionTerms;
         Set<String> terms = expand(original);
+        boolean architectureQuestion = isStructureQuestion(question);
 
         Map<String, List<IndexedSymbol>> symbols = new HashMap<>();
         Map<String, List<IndexedRelationship>> relationships = new HashMap<>();
@@ -105,7 +108,14 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
             relationships.getOrDefault(file.getId(), List.of()).forEach(value ->
                 metadata.append(' ').append(value.getSourceQualifiedName())
                     .append(' ').append(value.getTargetQualifiedName()).append(' ').append(value.getType()));
-            files.add(new Candidate(file, score(words(metadata.toString()), original, terms)));
+            int structuralScore = architectureQuestion
+                ? Math.min(3, file.getImports().size())
+                    + Math.min(3, symbols.getOrDefault(file.getId(), List.of()).size())
+                    + Math.min(3, relationships.getOrDefault(file.getId(), List.of()).size())
+                : 0;
+            int entryScore = architectureQuestion ? structurePriority(file.getRelativePath()) : 0;
+            files.add(new Candidate(file, score(words(metadata.toString()), original, terms)
+                + structuralScore + entryScore));
         }
         files.sort(Comparator.comparingInt(Candidate::score).reversed()
             .thenComparing(value -> value.file().getRelativePath()));
@@ -145,9 +155,18 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
             if (bestLine < 0 && candidate.score() == 0) continue;
             if (bestLine < 0) {
                 List<IndexedSymbol> fileSymbols = symbols.getOrDefault(candidate.file().getId(), List.of());
-                bestLine = fileSymbols.stream()
-                    .max(Comparator.comparingInt(value -> score(words(value.getQualifiedName()), original, terms)))
-                    .map(value -> value.getStartLine() - 1).orElse(0);
+                if (architectureQuestion) {
+                    for (int i = 0; i < lines.length && bestLine < 0; i++) {
+                        String line = lines[i];
+                        if (candidate.file().getImports().stream()
+                            .anyMatch(value -> line.contains(value.getModule()))) bestLine = i;
+                    }
+                }
+                if (bestLine < 0) {
+                    bestLine = fileSymbols.stream()
+                        .max(Comparator.comparingInt(value -> score(words(value.getQualifiedName()), original, terms)))
+                        .map(value -> value.getStartLine() - 1).orElse(0);
+                }
                 if (bestLine < 0 || bestLine >= lines.length) {
                     stale = true;
                     continue;
@@ -169,10 +188,76 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
             matches.add(new RankedSnippet(candidate.score() + bestScore,
                 new Snippet(candidate.file().getRelativePath(), start + 1, end + 1, content.toString())));
         }
+        if (architectureQuestion) {
+            FileScanResult live = FileTraversal.defaults().scan(root, excludedSubtrees);
+            Set<String> indexedPaths = new HashSet<>();
+            project.getFiles().forEach(file -> indexedPaths.add(file.getRelativePath()));
+            for (Path path : live.getFiles()) {
+                String relative = live.relativePath(path);
+                int priority = structurePriority(relative);
+                if (priority == 0 || indexedPaths.contains(relative)
+                    || !(isRootManifest(relative) || relative.startsWith("src/pages/") && relative.endsWith(".astro"))) {
+                    continue;
+                }
+                var content = live.readTextFile(path);
+                if (content.isEmpty()) continue;
+                String[] lines = content.get().split("\n", -1);
+                int count = lines.length;
+                if (count > 1 && lines[count - 1].isEmpty()) count--;
+                if (count == 0 || count == 1 && lines[0].isEmpty()) continue;
+                int focus = 0;
+                if (isRootManifest(relative)) {
+                    for (int i = 0; i < count; i++) {
+                        if (lines[i].matches(".*[\"'](?:scripts|main|bin)[\"']\\s*:.*")
+                            || lines[i].contains("<artifactId>")) {
+                            focus = i;
+                            break;
+                        }
+                    }
+                }
+                int start = Math.max(0, focus - 1);
+                int end = Math.min(count - 1, start + 8);
+                StringBuilder excerpt = new StringBuilder();
+                for (int i = start; i <= end; i++) {
+                    String line = lines[i].endsWith("\r") ? lines[i].substring(0, lines[i].length() - 1) : lines[i];
+                    if (line.length() > MAX_LINE_CHARS) {
+                        line = line.substring(0, MAX_LINE_CHARS) + Snippet.TRUNCATION_MARKER;
+                    }
+                    excerpt.append(i + 1).append(": ").append(line).append('\n');
+                }
+                matches.add(new RankedSnippet(priority, new Snippet(relative, start + 1, end + 1,
+                    excerpt.toString())));
+            }
+            if (live.isPartial()) warnings.add("Some live manifest or entry-file evidence could not be inspected.");
+            warnings.add("Manifest and unsupported entry-file excerpts are read live and are not indexed.");
+        }
         if (stale) warnings.add("Some indexed files changed or could not be read safely; rerun index.");
         matches.sort(Comparator.comparingInt(RankedSnippet::score).reversed()
             .thenComparing(value -> value.snippet().path()));
         return new Result(matches.stream().limit(MAX_SNIPPETS).map(RankedSnippet::snippet).toList(), warnings);
+    }
+
+    static boolean isStructureQuestion(String question) {
+        Set<String> terms = words(question);
+        return terms.contains("architecture") || terms.contains("entrypoint") || terms.contains("entrypoints")
+            || terms.contains("entry") && (terms.contains("point") || terms.contains("points"));
+    }
+
+    private static boolean isRootManifest(String path) {
+        return path.equals("package.json") || path.equals("pom.xml");
+    }
+
+    private static int structurePriority(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        if (isRootManifest(lower)) return 120;
+        if (!lower.contains("/") && lower.matches("(astro|vite|next)\\.config\\.[a-z0-9]+")) return 110;
+        if (lower.matches("(src/)?pages/index\\.[a-z0-9]+")) return 105;
+        if (lower.matches("(src/)?pages/\\[\\.\\.\\.[^/]+\\]\\.[a-z0-9]+")) return 104;
+        if (lower.matches("(src/)?pages/[^/]+\\.astro")) return 101;
+        if (lower.matches("(src/)?(main|index|app|server)\\.[a-z0-9]+")) return 100;
+        if (lower.startsWith("src/pages/") || lower.startsWith("src/routes/")
+            || lower.startsWith("routes/")) return 90;
+        return 0;
     }
 
     private static Set<String> words(String text) {

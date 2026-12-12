@@ -23,6 +23,7 @@ public final class CodeIndexIssue {
         FILE_UNREADABLE,
         MALFORMED_SOURCE,
         UNSUPPORTED_FILE,
+        BINARY_FILE_SKIPPED,
         SENSITIVE_FILE_SKIPPED,
         SYMBOLIC_LINK_SKIPPED,
         OUTSIDE_ROOT,

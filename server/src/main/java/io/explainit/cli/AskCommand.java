@@ -65,7 +65,7 @@ public final class AskCommand implements Callable<Integer> {
             return 1;
         } catch (InferenceException e) {
             err.println("ERROR: Inference failed: " + e.getMessage());
-            err.println("Check provider configuration or run explainit doctor for local Ollama.");
+            err.println(SetupHint.chat(e));
             return 1;
         } catch (IllegalArgumentException e) {
             err.println("ERROR: " + e.getMessage());

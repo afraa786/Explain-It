@@ -52,7 +52,7 @@ class HybridEvidenceRetrieverTest {
             assertEquals("src/A.java:1-1", result.snippets().get(0).citation());
             assertTrue(result.snippets().get(0).content().contains("class A"));
             assertTrue(result.warnings().stream().noneMatch(value -> value.contains("unavailable")));
-            LocalInference inference = mock(LocalInference.class);
+            LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
             when(inference.completeJson(eq("chat"), anyList())).thenReturn(
                 "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
                     + "\"text\":\"class A { void openGate() {} }\","
@@ -161,13 +161,21 @@ class HybridEvidenceRetrieverTest {
         LocalEmbedding client = mock(LocalEmbedding.class);
         when(client.identity()).thenReturn(new LocalEmbedding.Identity("custom-local", "a".repeat(64), 2));
         HybridEvidenceRetriever hybrid = new HybridEvidenceRetriever(
-            new IndexEvidenceRetriever(index), new EmbeddingStore(), () -> client);
+            new IndexEvidenceRetriever(index),
+            new EmbeddingStore(java.util.Map.of("EXPLAINIT_SEMANTIC_MAX_FILES", "128")), () -> client);
         String status = hybrid.status(root);
         assertTrue(status.contains("Semantic retrieval exceeds the local project size limit"), status);
         assertTrue(status.contains("Semantic retrieval: unavailable; using lexical fallback"), status);
         var result = hybrid.retrieve(root, "openGate");
         assertTrue(result.snippets().stream().anyMatch(snippet -> snippet.content().contains("openGate")));
         assertTrue(result.warnings().stream().anyMatch(value -> value.contains("local project size limit")));
+        HybridEvidenceRetriever defaultLimit = new HybridEvidenceRetriever(
+            new IndexEvidenceRetriever(index), new EmbeddingStore(java.util.Map.of()), () -> client);
+        assertFalse(defaultLimit.status(root).contains("local project size limit"));
+        HybridEvidenceRetriever invalidLimit = new HybridEvidenceRetriever(
+            new IndexEvidenceRetriever(index),
+            new EmbeddingStore(java.util.Map.of("EXPLAINIT_SEMANTIC_MAX_FILES", "bad")), () -> client);
+        assertTrue(invalidLimit.status(root).contains("must be a positive integer"));
     }
 
     @Test

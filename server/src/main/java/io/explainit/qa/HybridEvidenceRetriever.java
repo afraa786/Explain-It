@@ -90,7 +90,19 @@ public final class HybridEvidenceRetriever implements EvidenceRetriever {
             SemanticEvidence semantic = semantic(projectDirectory, question);
             base = lexical.retrieve(projectDirectory, question);
             store.loadPublished(semantic.root(), semantic.snapshot(), semantic.model(), SourceChunker.VERSION);
-            return new Result(fuse(base.snippets(), semantic.snippets()), base.warnings());
+            List<Snippet> fused = fuse(base.snippets(), semantic.snippets());
+            if (IndexEvidenceRetriever.isStructureQuestion(question)) {
+                List<Snippet> prioritized = new ArrayList<>();
+                base.snippets().stream().limit(3).forEach(prioritized::add);
+                for (Snippet snippet : fused) {
+                    if (prioritized.stream().noneMatch(value -> value.path().equals(snippet.path()))) {
+                        prioritized.add(snippet);
+                    }
+                    if (prioritized.size() >= MAX_RESULTS) break;
+                }
+                fused = prioritized;
+            }
+            return new Result(fused, base.warnings());
         } catch (IOException | InferenceException | IllegalArgumentException | SecurityException e) {
             base = lexical.retrieve(projectDirectory, question);
             List<String> warnings = new ArrayList<>(base.warnings());

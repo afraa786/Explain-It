@@ -1,24 +1,112 @@
+# Explain-It
 
-<img width="1024" height="412" alt="Gemini_Generated_Image_dfrm2ydfrm2ydfrm" src="https://github.com/user-attachments/assets/68d522c5-535e-46db-8f36-b0a40a6805ea" />
-# ExplainIt Architecture - Visual Overview
+A local command-line tool with two features:
 
-## Install the terminal CLI
+1. **Scan** a folder of projects and report the languages, frameworks, databases
+   and tools found, with the project and file that show each one.
+2. **Chat** about those projects and their code, using a model running in
+   [Ollama](https://ollama.com/download).
 
-Explain-It is distributed under the MIT License; see [LICENSE](LICENSE).
+## Requirements
 
-The CLI requires Node.js 18 or newer and Java 17 or newer. Install the latest
-published version with `npm install -g @appu_chippo/explainit`. For a local
-build, use `npm pack` from the repository root, then install the resulting
-archive with `npm install -g .\appu_chippo-explainit-0.1.1.tgz` (use `./` on macOS/Linux).
-The archive includes the Java CLI and runtime dependencies; installed users do
-not need Maven or a source checkout. npm creates the Windows `.cmd` and
-PowerShell launchers. Uninstall with `npm uninstall -g @appu_chippo/explainit`.
+- Java 17 or newer
+- Node.js 18 or newer
+- Ollama, for Q&A and semantic search (`scan` and `index` work without it)
 
-From a supported project root, run `explainit` for the interactive assistant or
-use `explainit --help`, `explainit version`, `explainit doctor`,
-`explainit index .`, and `explainit ask "How does authentication work?"`.
-No API key is required for the default local mode. Install and start Ollama and
-choose a local model as described below. The package does not include model weights.
+## Install
+
+```
+npm install -g @appu_chippo/explainit
+explainit doctor
+```
+
+`doctor` checks Java, Ollama at `127.0.0.1:11434`, the chat model and
+`nomic-embed-text`, and prints the fix command for anything missing. It installs
+and downloads nothing, and neither does the package install. To get the models:
+
+```
+ollama pull llama3.1:8b
+ollama pull nomic-embed-text
+```
+
+## Commands
+
+Run these from a project root.
+
+| Command | What it does |
+| --- | --- |
+| `explainit` | Interactive assistant |
+| `explainit --help` | List commands |
+| `explainit --version` | Print the version |
+| `explainit doctor` | Check the local setup |
+| `explainit scan . --json` | The same technology inventory as JSON |
+| `explainit chat .` | Chat across the indexed projects in this folder |
+| `explainit index .` | Index the project in this directory |
+| `explainit ask "How does login work?"` | Ask about the indexed project |
+| `explainit scan .` | Technology inventory of every project in a folder |
+| `explainit projects` | List projects from the latest scan |
+| `explainit profile` | Show technology evidence from the latest scan |
+
+The chat model defaults to `llama3.1:8b`. Set `EXPLAINIT_MODEL` to use another
+local model.
+
+## Demo
+
+A folder with a Spring Boot API, a React app, a Go service, a Python tool and one
+project with a broken `package.json`. Output is shortened.
+
+```
+> explainit scan .
+TECHNOLOGY PROFILE (all projects; heuristic, not proof of proficiency)
+DATABASES
+  PostgreSQL - 1 project(s)
+    api: pom.xml (postgresql)
+FRAMEWORKS
+  Gin - 1 project(s)
+    gosvc: go.mod (github.com/gin-gonic/gin)
+  React - 1 project(s)
+    web: package.json (react)
+  Spring Boot - 1 project(s)
+    api: pom.xml (spring-boot-starter-web)
+TESTING
+  Jest - 1 project(s)
+    web: package.json (jest)
+
+> explainit index gosvc
+Index status: COMPLETE
+> explainit chat .
+> What does the gosvc project do?
+Model interpretation; verify statements against the cited source.
+Inference: The gosvc project launches an application. [gosvc/main.go:3-3]
+```
+
+## Limits
+
+- `chat` only searches indexed projects. If `explainit index <folder>` reports
+  `PARTIAL` (for example one project has an invalid manifest), nothing is saved;
+  index the projects one at a time instead.
+- A folder with only a `requirements.txt` is scanned but cannot be indexed, so
+  `chat` cannot answer about it.
+- A question that names a project folder is answered from that project.
+  Otherwise evidence is taken from up to 12 projects, six snippets in total, so
+  broad questions about all your work are answered better by `scan`.
+
+- Source parsing is heuristic, not a compiler. Indexed languages: Java,
+  JavaScript/JSX, TypeScript/TSX, Python, Go, Kotlin and C#. Other files,
+  including Astro, Vue and Svelte components, are not indexed.
+- There is no resolved call graph.
+- Answer quality and speed depend on the local model and hardware. Small models
+  often fail to produce an answer that passes citation checks. When that happens
+  `ask` prints evidence labelled "Unverified evidence (not an answer)" and exits
+  with a non-zero status.
+- Citation checks confirm that cited lines exist and that named symbols appear
+  in them. They cannot prove that an explanation is correct.
+
+## Other details
+
+The package is MIT licensed; see [LICENSE](LICENSE). To install a local build,
+run `npm pack` in the repository root, then `npm install -g` on the generated
+`.tgz` file.
 
 The npm launcher preserves the current directory. Indexes are kept in each
 project's `.explainit` directory; `scan`, `projects`, and `profile` use the
@@ -119,14 +207,28 @@ A later index command against the same scan root reuses unchanged files.
 Partial or failed updates leave the last complete snapshot intact; corrupt
 or incompatible stores produce an error rather than being replaced. The
 interactive assistant and `ask` restore the current project's complete index.
+The source index skips binary assets and unsupported file types without treating
+them as indexed source. In particular, Astro components (`.astro`), SVG, CSS,
+PHP and MDX/Markdoc (`.mdoc`) are not parsed; supported neighboring source files
+can still be indexed and embedded. Index output reports skipped and failed files.
+Unreadable or malformed supported source makes the run partial; fix the reported
+files or traversal limits and rerun `explainit index <directory>`. Partial
+diagnostics are shown for the current run but are not persisted across processes.
+The source parsers for Java, JavaScript/JSX, TypeScript/TSX, Python, Go,
+Kotlin and C# use heuristic extraction and do not support every language
+construct. C/C++, Rust, PHP, HTML/CSS, Vue, Svelte and Astro are recognized
+but not parsed. Other unknown types are reported as unrecognized and skipped.
+Dependency manifests and configuration are used by project discovery and
+technology analysis, but are not source-code index entries.
 
 ## Local model setup
 
 By default Explain-It uses the local Ollama HTTP API; no API key or paid service
 is required. Install [Ollama](https://ollama.com/download), and start it on the
 default loopback address (`ollama serve` if it is not already running).
-Choose a locally supported GGUF instruct model that fits your RAM or GPU;
-Explain-It does not select or download one automatically. In PowerShell:
+The default chat model is `llama3.1:8b`; any local GGUF instruct model that fits
+your RAM or GPU can be selected. Explain-It never downloads a model. In
+PowerShell:
 
 ```powershell
 $model = "YOUR_LOCAL_MODEL"
@@ -275,15 +377,19 @@ java -cp "target\classes;target\dependency\*" io.explainit.cli.ExplainItCli ask 
 local index and rechecks project boundaries. It searches indexed symbols,
 imports, relationships, and source text lexically, and combines those results
 with local embedding similarity when a complete matching generation is available.
-Only hash-matching source files are used. Up to six bounded snippets are sent to
+Indexed source files must match their saved hashes. For architecture and entry-point
+questions, selected manifests and unsupported entry files may also be read live;
+these excerpts are not indexed and the answer includes a warning. Up to six bounded snippets are sent to
 the selected model after any required approval. Citations must match a supplied path and stay within its
 retrieved line range.
-Semantic retrieval falls back to lexical search for projects above 128 indexed
-files, 16 MiB of indexed source, or 10,000 embedding chunks. Each semantic
+Semantic retrieval falls back to lexical search for projects above 1,000 indexed
+files by default, 16 MiB of indexed source, or 10,000 embedding chunks. Set
+`EXPLAINIT_SEMANTIC_MAX_FILES` to a positive integer to change the file limit.
+Each semantic
 snippet contains at most nine lines and may truncate long lines.
 The combined prompt is limited to 6,000 UTF-8 bytes; older conversation turns
 and lower-ranked snippets may be omitted with a warning. Ollama is asked for an
-8,192-token context and at most 768 response tokens, which can increase memory
+8,192-token context and at most 1,536 response tokens, which can increase memory
 use. Tokenization and model-specific context limits vary, so these bounds do not
 guarantee that every model or Ollama configuration will avoid truncation.
 Confirmed source excerpts are checked verbatim; model interpretations are
@@ -291,7 +397,7 @@ labelled as inference and should be checked against the cited source. Invalid
 responses or citations are rejected rather than displayed.
 
 Search is bounded and may miss relevant files; reindex after adding or changing
-files. The index does not include configuration files or a resolved call graph,
+files. The index does not include metadata manifests or a resolved call graph,
 so those questions can have insufficient evidence. Citation validation cannot
 prove that a model's interpretation is semantically correct. In local mode,
 source snippets go only to the configured local Ollama runtime; its cloud-disabled
@@ -669,13 +775,3 @@ EXAMPLE: "Backend (Java) | Frameworks: Spring Boot, Spring Data JPA
           | Build: Maven | Data Layer: PostgreSQL, JPA | 
           Size: 42.37 MB (1284 files) | Security: Spring Security, JWT"
 ```
-
----
-
-## Quick Navigation
-
-- **Detailed Architecture** → ARCHITECTURE_REFACTOR.md
-- **API Changes** → API_MIGRATION_GUIDE.md
-- **Testing Guide** → TESTING_AND_VALIDATION.md
-- **Implementation Summary** → REFACTOR_SUMMARY.md
-- **File Reference** → FILE_REFERENCE.md

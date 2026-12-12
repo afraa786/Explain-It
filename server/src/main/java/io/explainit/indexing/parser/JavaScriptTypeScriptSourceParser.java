@@ -162,7 +162,7 @@ final class JavaScriptTypeScriptSourceParser implements SourceIndexParser {
             imports,
             symbols,
             relationships,
-            !ParserSupport.balanced(content)
+            !JavaScriptDelimiterScanner.balanced(content)
         );
     }
 

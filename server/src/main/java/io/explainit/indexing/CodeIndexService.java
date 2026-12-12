@@ -377,7 +377,33 @@ public final class CodeIndexService {
                 ));
                 continue;
             }
-            if (isNonSourceMetadata(file)) {
+            SourceParserFactory.Classification classification = SourceParserFactory.classify(file);
+            if (classification.type() == SourceParserFactory.FileType.METADATA) {
+                continue;
+            }
+            if (classification.type() == SourceParserFactory.FileType.BINARY) {
+                issues.add(new CodeIndexIssue(
+                    CodeIndexIssue.Code.BINARY_FILE_SKIPPED,
+                    CodeIndexIssue.Severity.INFO,
+                    relative,
+                    "Binary asset was not read or indexed.",
+                    true,
+                    project.getId()
+                ));
+                continue;
+            }
+            IndexedLanguage language = classification.language();
+            if (classification.type() != SourceParserFactory.FileType.SOURCE) {
+                issues.add(new CodeIndexIssue(
+                    CodeIndexIssue.Code.UNSUPPORTED_FILE,
+                    CodeIndexIssue.Severity.INFO,
+                    relative,
+                    classification.type() == SourceParserFactory.FileType.UNKNOWN
+                        ? "File type is not recognized by the code index and was not read."
+                        : "File type is not supported by the code index and was not read.",
+                    true,
+                    project.getId()
+                ));
                 continue;
             }
             Optional<String> content = scan.readTextFile(file);
@@ -396,22 +422,11 @@ public final class CodeIndexService {
 
             String hash = sha256(content.get());
             if (isBinaryContent(content.get())) {
-                currentFiles.put(relative, fileRecord(
-                    project.getId(),
-                    relative,
-                    IndexedLanguage.UNKNOWN,
-                    hash,
-                    scan.getFileSize(file),
-                    null,
-                    List.of(),
-                    List.of(),
-                    IndexedFileStatus.UNSUPPORTED
-                ));
                 issues.add(new CodeIndexIssue(
-                    CodeIndexIssue.Code.UNSUPPORTED_FILE,
+                    CodeIndexIssue.Code.FILE_UNREADABLE,
                     CodeIndexIssue.Severity.WARNING,
                     relative,
-                    "Binary file content was not parsed as source.",
+                    "Supported source contains binary content and was not parsed.",
                     true,
                     project.getId()
                 ));
@@ -459,31 +474,6 @@ public final class CodeIndexService {
                 newFileNames.add(relative);
             } else {
                 changedFileNames.add(relative);
-            }
-
-            IndexedLanguage language = languageFor(file);
-            if (language == IndexedLanguage.UNKNOWN) {
-                currentFiles.put(relative, fileRecord(
-                    project.getId(),
-                    relative,
-                    language,
-                    hash,
-                    scan.getFileSize(file),
-                    null,
-                    List.of(),
-                    List.of(),
-                    IndexedFileStatus.UNSUPPORTED
-                ));
-                issues.add(new CodeIndexIssue(
-                    CodeIndexIssue.Code.UNSUPPORTED_FILE,
-                    CodeIndexIssue.Severity.WARNING,
-                    relative,
-                    "File type is not supported by the code index.",
-                    true,
-                    project.getId()
-                ));
-                partial = true;
-                continue;
             }
 
             ParsedSource parsed;
@@ -585,6 +575,7 @@ public final class CodeIndexService {
             ));
         }
 
+        partial |= scan.isPartial();
         List<String> deletedFileNames = new ArrayList<>();
         if (!partial) {
             for (String relative : previousFiles.keySet()) {
@@ -756,65 +747,6 @@ public final class CodeIndexService {
             if (symbol.getId().equals(id)) return symbol;
         }
         throw new IllegalStateException("Indexed symbol not found.");
-    }
-
-    private IndexedLanguage languageFor(Path file) {
-        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (name.endsWith(".java")) return IndexedLanguage.JAVA;
-        if (name.endsWith(".js") || name.endsWith(".jsx")
-            || name.endsWith(".mjs") || name.endsWith(".cjs")) {
-            return IndexedLanguage.JAVASCRIPT;
-        }
-        if (name.endsWith(".ts") || name.endsWith(".tsx")) {
-            return IndexedLanguage.TYPESCRIPT;
-        }
-        if (name.endsWith(".py")) return IndexedLanguage.PYTHON;
-        if (name.endsWith(".go")) return IndexedLanguage.GO;
-        if (name.endsWith(".kt") || name.endsWith(".kts")) {
-            return IndexedLanguage.KOTLIN;
-        }
-        if (name.endsWith(".cs")) return IndexedLanguage.CSHARP;
-        return IndexedLanguage.UNKNOWN;
-    }
-
-    private boolean isNonSourceMetadata(Path file) {
-        String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-        if (name.equals("pom.xml")
-            || name.equals("package.json")
-            || name.equals("pyproject.toml")
-            || name.equals("setup.cfg")
-            || name.equals("pipfile")
-            || name.equals("requirements.txt")
-            || name.equals("go.mod")
-            || name.equals("gemfile")
-            || name.equals("composer.json")
-            || name.equals("mix.exs")
-            || name.equals("pubspec.yaml")
-            || name.equals("build.gradle")
-            || name.equals("build.gradle.kts")
-            || name.equals("settings.gradle")
-            || name.equals("settings.gradle.kts")
-            || name.equals("cargo.toml")
-            || name.equals("pnpm-workspace.yaml")
-            || name.equals("readme.md")
-            || name.equals("license")
-            || name.equals("dockerfile")) {
-            return true;
-        }
-        return name.endsWith(".xml")
-            || name.endsWith(".json")
-            || name.endsWith(".toml")
-            || name.endsWith(".yaml")
-            || name.endsWith(".yml")
-            || name.endsWith(".ini")
-            || name.endsWith(".cfg")
-            || name.endsWith(".properties")
-            || name.endsWith(".lock")
-            || name.endsWith(".md")
-            || name.endsWith(".txt")
-            || name.endsWith(".sln")
-            || name.endsWith(".csproj")
-            || name.endsWith(".gradle");
     }
 
     private boolean isBinaryContent(String content) {

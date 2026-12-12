@@ -19,7 +19,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void answersWithOnlyValidatedCitationsAndLabelsInferences() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         when(inference.completeJson(eq("small"), anyList())).thenReturn(
             "{\"insufficient_evidence\":true,\"statements\":["
                 + "{\"kind\":\"confirmed\",\"text\":\"class Login {\","
@@ -42,7 +42,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void rejectsInventedCitationsSymbolsAndUncitedStatements() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         QuestionAnswerer service = service(inference, List.of(snippet));
         for (String response : List.of(
             "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
@@ -67,7 +67,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void noEvidenceDoesNotInvokeModel() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         QuestionAnswerer.Answer answer = service(inference, List.of()).answer(Path.of("."), "unrelated");
         assertEquals(QuestionAnswerer.Status.INSUFFICIENT_EVIDENCE, answer.status());
         assertTrue(answer.text().contains("Insufficient evidence"));
@@ -76,7 +76,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void symbolsMustAppearInTheSnippetActuallyCited() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         EvidenceRetriever.Snippet other = new EvidenceRetriever.Snippet(
             "src/Other.java", 1, 1, "1: class OtherService {}\n");
         when(inference.completeJson(eq("small"), anyList())).thenReturn(
@@ -89,7 +89,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void acceptsOnlyContainedLineRangesAndChecksTheirOwnSource() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         QuestionAnswerer service = service(inference, List.of(snippet));
         when(inference.completeJson(eq("small"), anyList())).thenReturn(
             "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
@@ -116,7 +116,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void doesNotTreatLineNumbersOrTruncationMarkersAsSource() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         EvidenceRetriever.Snippet clipped = new EvidenceRetriever.Snippet(
             "src/Long.java", 1, 1, "1: class Long {" + EvidenceRetriever.Snippet.TRUNCATION_MARKER + "\n");
         QuestionAnswerer service = service(inference, List.of(clipped));
@@ -130,7 +130,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void widensInferenceCitationsOnlyToAlreadyRetrievedEvidenceWhenNecessary() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         when(inference.completeJson(eq("small"), anyList())).thenReturn(
             "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"inference\","
                 + "\"text\":\"Login has a method to handle login.\","
@@ -142,7 +142,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void followUpUsesPriorQuestionButValidatesOnlyNewEvidence() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         when(inference.completeJson(eq("small"), anyList())).thenReturn(
             "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"confirmed\","
                 + "\"text\":\"class Login {\",\"citations\":[\"src/Login.java:2-4\"]}]}");
@@ -173,7 +173,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void unrelatedQuestionDoesNotUseHistoryForRetrieval() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         when(inference.completeJson(eq("small"), anyList())).thenReturn(
             "{\"insufficient_evidence\":true,\"statements\":[]}");
         AtomicReference<String> retrievalQuery = new AtomicReference<>();
@@ -189,7 +189,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void exposesLocalInferenceFailureAndRejectsMalformedAnswers() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         QuestionAnswerer service = service(inference, List.of(snippet));
         when(inference.completeJson(eq("small"), anyList()))
             .thenThrow(new InferenceException(InferenceException.Reason.UNAVAILABLE, "unavailable"))
@@ -197,12 +197,12 @@ class GroundedAnswerServiceTest {
         assertThrows(InferenceException.class, () -> service.answer(Path.of("."), "login"));
         QuestionAnswerer.Answer rejected = service.answer(Path.of("."), "login");
         assertEquals(QuestionAnswerer.Status.REJECTED, rejected.status());
-        assertTrue(rejected.text().contains("narrower question"));
+        assertTrue(rejected.text().contains("Could not produce a verified answer. Evidence found:"));
     }
 
     @Test
     void boundsContextAndNeverAcceptsCitationsFromOmittedEvidence() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         EvidenceRetriever.Snippet second = new EvidenceRetriever.Snippet(
             "src/AuthService.java", 1, 1, "1: class AuthService {}\n");
         EvidenceRetriever.Snippet oversized = new EvidenceRetriever.Snippet(
@@ -235,7 +235,7 @@ class GroundedAnswerServiceTest {
 
     @Test
     void reportsWhenEvidenceCannotFitInsteadOfSendingOversizedPrompt() throws Exception {
-        LocalInference inference = mock(LocalInference.class);
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
         EvidenceRetriever.Snippet large = new EvidenceRetriever.Snippet(
             "src/Large.java", 1, 1, "1: " + "x".repeat(7000));
         InferenceException error = assertThrows(InferenceException.class,
@@ -243,6 +243,127 @@ class GroundedAnswerServiceTest {
         assertEquals(InferenceException.Reason.CONTEXT_LIMIT, error.reason());
         assertTrue(error.getMessage().contains("shorter"));
         verifyNoInteractions(inference);
+    }
+
+    @Test
+    void retriesRepeatedAnswerOnceWithInstructionAndTemperature() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        String repeated = "{\"insufficient_evidence\":false,\"statements\":["
+            + "{\"kind\":\"inference\",\"text\":\"It may handle login.\",\"citations\":[\"src/Login.java:2-4\"]},"
+            + "{\"kind\":\"inference\",\"text\":\"It may handle login.\",\"citations\":[\"src/Login.java:2-4\"]}]}";
+        String valid = "{\"insufficient_evidence\":false,\"statements\":["
+            + "{\"kind\":\"confirmed\",\"text\":\"class Login {\",\"citations\":[\"src/Login.java:2-4\"]}]}";
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(repeated);
+        doReturn(valid).when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        QuestionAnswerer.Answer result = service(inference, List.of(snippet)).answer(Path.of("."), "login");
+        assertEquals(QuestionAnswerer.Status.ANSWERED, result.status());
+        assertTrue(result.text().contains("class Login"));
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<LocalInference.Message>> retry = ArgumentCaptor.forClass(List.class);
+        verify(inference).completeJson(eq("small"), retry.capture(), eq(0.3));
+        assertTrue(retry.getValue().get(0).content().contains("do not repeat the question"));
+        doReturn(repeated).when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        assertEquals(QuestionAnswerer.Status.REJECTED,
+            service(inference, List.of(snippet)).answer(Path.of("."), "login").status());
+    }
+
+    @Test
+    void retriesEmptyAnswerAndReportsFailedRetry() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(
+            "{\"insufficient_evidence\":true,\"statements\":[]}");
+        doThrow(new InferenceException(InferenceException.Reason.UNAVAILABLE, "offline"))
+            .when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        var result = service(inference, List.of(snippet)).answer(Path.of("."), "login");
+        assertEquals(QuestionAnswerer.Status.REJECTED, result.status());
+        assertTrue(result.text().contains("offline"));
+    }
+
+    @Test
+    void repairsValidationFailureWithExactReasonAndPreviousOutput() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        String invalid = "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"inference\","
+            + "\"text\":\"The src/Login.java file exists.\",\"citations\":[\"src/Login.java:2-4\"]}]}";
+        String valid = "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"inference\","
+            + "\"text\":\"Login handles login.\",\"citations\":[\"src/Login.java:2-4\"]}]}";
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(invalid);
+        doReturn(valid).when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        var result = service(inference, List.of(snippet)).answer(Path.of("."), "login");
+        assertEquals(QuestionAnswerer.Status.ANSWERED, result.status());
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<LocalInference.Message>> retry = ArgumentCaptor.forClass(List.class);
+        verify(inference).completeJson(eq("small"), retry.capture(), eq(0.3));
+        assertTrue(retry.getValue().get(2).content().contains("Statement 1: text contains a path or line reference."));
+        assertTrue(retry.getValue().get(2).content().contains("src/Login.java"));
+    }
+
+    @Test
+    void repairDropsEvidenceToFitAndDoesNotAcceptOmittedCitations() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        List<EvidenceRetriever.Snippet> snippets = new java.util.ArrayList<>();
+        snippets.add(snippet);
+        for (int i = 0; i < 5; i++) {
+            snippets.add(new EvidenceRetriever.Snippet("src/File" + i + ".java", 1, 1, "1: " + "x".repeat(600)));
+        }
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(
+            "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"inference\",\"text\":\""
+                + "x".repeat(2200) + "\",\"citations\":[\"src/Login.java:2-4\"]}]}");
+        doReturn("{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"inference\","
+            + "\"text\":\"This is present.\",\"citations\":[\"src/File4.java:1-1\"]}]}")
+            .when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        var result = service(inference, snippets).answer(Path.of("."), "login");
+        assertEquals(QuestionAnswerer.Status.REJECTED, result.status());
+        assertTrue(result.text().contains("omitted from the repair prompt"));
+        assertTrue(result.text().contains("outside the supplied evidence"));
+    }
+
+    @Test
+    void resolvesEvidenceIdsAndStillRejectsUnknownIds() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        String template = "{\"insufficient_evidence\":false,\"statements\":[{\"kind\":\"inference\","
+            + "\"text\":\"The login code is present.\",\"citations\":[\"%s\"]}]}";
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(template.formatted("E1"));
+        var result = service(inference, List.of(snippet)).answer(Path.of("."), "login");
+        assertEquals(QuestionAnswerer.Status.ANSWERED, result.status());
+        assertTrue(result.text().contains("[src/Login.java:2-4]"));
+        when(inference.completeJson(eq("small"), anyList())).thenReturn(template.formatted("E9"));
+        doReturn(template.formatted("E9")).when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        assertEquals(QuestionAnswerer.Status.REJECTED,
+            service(inference, List.of(snippet)).answer(Path.of("."), "login").status());
+    }
+
+    @Test
+    void sendsAtMostSixTrimmedSpans() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        List<EvidenceRetriever.Snippet> snippets = new java.util.ArrayList<>();
+        for (int i = 0; i < 8; i++) {
+            StringBuilder content = new StringBuilder();
+            for (int line = 1; line <= 9; line++) content.append(line).append(": ").append("y".repeat(150)).append('\n');
+            snippets.add(new EvidenceRetriever.Snippet("src/F" + i + ".java", 1, 9, content.toString()));
+        }
+        when(inference.completeJson(eq("small"), anyList())).thenReturn("{}");
+        doReturn("{}").when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        service(inference, snippets).answer(Path.of("."), "login");
+        @SuppressWarnings("unchecked")
+        ArgumentCaptor<List<LocalInference.Message>> sent = ArgumentCaptor.forClass(List.class);
+        verify(inference).completeJson(eq("small"), sent.capture());
+        String context = sent.getValue().get(1).content();
+        assertTrue(context.contains("src/F0.java:1-4"));
+        assertFalse(context.contains("src/F6.java"));
+    }
+
+    @Test
+    void showsLabelledEvidenceWhenResponseBudgetIsExceededTwice() throws Exception {
+        LocalInference inference = mock(LocalInference.class, CALLS_REAL_METHODS);
+        InferenceException budget = new InferenceException(InferenceException.Reason.CONTEXT_LIMIT,
+            "The local model exceeded the response budget.");
+        when(inference.completeJson(eq("small"), anyList())).thenThrow(budget);
+        doThrow(budget).when(inference).completeJson(eq("small"), anyList(), eq(0.3));
+        var result = service(inference, List.of(snippet)).answer(Path.of("."), "login");
+        assertEquals(QuestionAnswerer.Status.REJECTED, result.status());
+        assertTrue(result.text().contains("Unverified evidence (not an answer)"));
+        assertTrue(result.text().contains("src/Login.java:2-4"));
+        assertTrue(result.text().contains("response budget"));
     }
 
     private QuestionAnswerer service(LocalInference inference, List<EvidenceRetriever.Snippet> snippets) {
