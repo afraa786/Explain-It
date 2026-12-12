@@ -191,7 +191,7 @@ final class FileAnswers implements QuestionAnswerer {
     /** The answer for any question, without an index or a model; never empty. */
     String reply(Path folder, String question) throws IOException, InterruptedException {
         Path root = folder.toAbsolutePath().normalize();
-        if (RunCommands.asks(question)) return commands(RunCommands.of(root));
+        if (RunCommands.asks(question)) return commands(RunCommands.of(root), false);
         if (ProjectFactsAnswerer.handles(question)) {
             String found = ProjectFactsAnswerer.fromManifests(root, question);
             if (found != null) return manifestLines(question, found);
@@ -250,10 +250,17 @@ final class FileAnswers implements QuestionAnswerer {
                 layout.text(described);
             }
         }
-        List<String> overall = Summary.overall(map);
-        // Class names are left to the key parts below, so nothing is said twice.
-        if (!overall.isEmpty()) summary.add(overall.get(0).replaceAll("\\([\\w$.-]+ (\\[[^\\]]+\\])\\)", "$1"));
+        // The rest of a long description is left out when the parts need the room.
+        List<CodeViews.Group> groups = CodeViews.groups(map);
+        String chain = CodeViews.chain(map, groups.stream().flatMap(group -> group.files().stream()).toList());
         String start = start(root, map);
+        if (!groups.isEmpty()) summary.clear();
+        groups.stream().limit(2).forEach(group -> summary.add(CodeViews.purpose(group.files().get(0), group.role())));
+        if (groups.isEmpty()) {
+            map.core().stream().limit(2).forEach(source -> summary.add(CodeViews.purpose(source, "")));
+            chain = CodeViews.chain(map, map.core());
+        }
+        if (chain != null) summary.add("Flow: " + chain + ".");
         if (start != null) summary.add("It is started from " + start + ".");
         if (!summary.isEmpty()) layout.gap().summary(summary, 5);
         return parts(layout, map).build();
@@ -264,6 +271,11 @@ final class FileAnswers implements QuestionAnswerer {
     private static AnswerLayout parts(AnswerLayout layout, ProjectMap map) {
         List<List<String>> rows = CodeViews.keyParts(map);
         layout.section("Key parts", rows);
+        // Too few files to group: they are still named.
+        if (rows.isEmpty()) {
+            layout.section("Main files", map.core().stream().limit(4).map(source -> List.of(source.type(),
+                CodeViews.cite(source.path(), source.typeLine()))).toList());
+        }
         return layout.section("How it fits together", CodeViews.flow(map, CodeViews.named(map, rows), 5));
     }
 
@@ -332,23 +344,25 @@ final class FileAnswers implements QuestionAnswerer {
     private static final Pattern COMMAND = Pattern.compile("^  (.*?)  (?:->  (.*?)  )?(?:\\((.*?)\\)  )?(\\[[^\\]]+\\])$");
 
     /** The run commands as aligned rows, one block per folder. */
-    private static String commands(String found) {
+    /** With several folders, install and one run command each; {@code all} shows every command. */
+    private static String commands(String found, boolean all) {
         AnswerLayout layout = new AnswerLayout();
         List<String> lines = found.lines().toList();
         if (lines.size() < 2) return layout.text(found).build();
-        layout.text("These commands install, run and test the project.");
+        boolean brief = !all && folders(lines) > 1;
+        layout.text(brief ? "Install and run commands for each folder. /verbose lists the rest."
+            : "These commands install, run and test the project.");
         List<String> folders = lines.stream().filter(line -> line.startsWith("In "))
             .map(line -> line.startsWith("In the folder itself") ? "the folder itself"
                 : line.substring(3, line.indexOf(" (cd "))).toList();
         layout.gap().summary(List.of("Each command is read from a manifest or a start file.",
-            "Commands were found in: " + String.join(", ", folders) + ".",
-            "Run each block from its own folder."), 5);
+            "Commands were found in: " + String.join(", ", folders) + "."), 5);
         String title = null;
         List<List<String>> rows = new ArrayList<>();
         for (String line : lines.subList(1, lines.size())) {
             Matcher row = COMMAND.matcher(line);
             if (line.startsWith("In ")) {
-                if (title != null) layout.section(title, rows);
+                if (title != null) layout.section(title, brief ? usual(rows) : rows);
                 title = line.startsWith("In the folder itself") ? "In this folder" : line.replaceAll(":$", "");
                 rows = new ArrayList<>();
             } else if (row.matches()) {
@@ -359,8 +373,27 @@ final class FileAnswers implements QuestionAnswerer {
                 rows.add(List.of(line.strip()));
             }
         }
-        if (title != null) layout.section(title, rows);
+        if (title != null) layout.section(title, brief ? usual(rows) : rows);
         return layout.build();
+    }
+
+    private static long folders(List<String> lines) {
+        return lines.stream().filter(line -> line.startsWith("In ")).count();
+    }
+
+    /** The install command and the one most likely used to run: dev or start, then build. */
+    private static List<List<String>> usual(List<List<String>> rows) {
+        List<List<String>> kept = new ArrayList<>();
+        rows.stream().filter(row -> row.get(0).matches(".*\\binstall\\b.*")).findFirst().ifPresent(kept::add);
+        for (String wanted : List.of(".* run dev", ".* run start", ".*spring-boot:run", ".*bootRun", "python .*",
+            "(go|cargo|gradle\\S*) run.*", ".* run build", ".* (package|build)( .*)?", "node .*", "java .*")) {
+            var found = rows.stream().filter(row -> row.get(0).matches(wanted)).findFirst();
+            if (found.isPresent()) {
+                kept.add(found.get());
+                break;
+            }
+        }
+        return kept.isEmpty() ? rows.stream().limit(2).toList() : kept;
     }
 
     private static final Pattern MANIFEST_LINE = Pattern.compile("^\\[?([^\\[\\]]+?):(\\d+)-\\d+\\]?  (.*)$");
@@ -395,8 +428,12 @@ final class FileAnswers implements QuestionAnswerer {
     /** The long form of an answer, for /verbose; null when there is nothing more to show. */
     String details(Path folder, String question) throws IOException {
         Topic topic = topic(question);
-        if (RunCommands.asks(question) || topic == null) return null;
         Path root = folder.toAbsolutePath().normalize();
+        if (RunCommands.asks(question)) {
+            String found = RunCommands.of(root);
+            return folders(found.lines().toList()) > 1 ? "Full detail:\n" + commands(found, true) : null;
+        }
+        if (topic == null) return null;
         if (topic == Topic.OVERVIEW) return overview(root);
         if (topic == Topic.LOGIC) return MapAnswers.core(map(root));
         Matcher match = EXPLAIN.matcher(question);

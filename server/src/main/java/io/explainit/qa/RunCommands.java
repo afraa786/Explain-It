@@ -58,6 +58,10 @@ public final class RunCommands {
         try {
             var root = new ObjectMapper().readTree(String.join("\n", lines));
             for (var script : root.path("scripts").properties()) {
+                // npm runs these by itself; nobody types them.
+                if (script.getKey().matches("preinstall|install|postinstall|prepublish|prepublishOnly|prepack|postpack|prepare")) {
+                    continue;
+                }
                 commands.add(tool + " run " + script.getKey() + "  ->  " + clean(script.getValue().asString(""))
                     + "  " + cite(file, keyLine(lines, "scripts", script.getKey())));
             }

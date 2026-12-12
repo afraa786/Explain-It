@@ -74,7 +74,7 @@ class ChatCommandsTest {
         String text = chat("what languages are used\nwhat is the architecture\nwhy is login slow\n",
             "Model x not found. Run: ollama pull x");
         assertTrue(text.matches("(?s).*JavaScript +1 file\\(s\\).*"), text);
-        assertTrue(text.contains("Key parts"), text);
+        assertTrue(text.contains("app declares") || text.contains("app exposes") || text.contains("app, purpose unclear"), text);
         assertFalse(text.contains("ollama pull x"), text);
         assertEquals(3, text.split("Sources \\(read from project files", -1).length - 1, text);
         assertTrue(asked.isEmpty());

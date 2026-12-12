@@ -83,7 +83,7 @@ class ProjectMapAnswersTest {
         for (String question : List.of("what is the main logic written", "what is the architecture used",
             "what does this project do")) {
             String text = reply(question);
-            assertTrue(text.matches("(?s).*Key parts\n  Services +OrderService .*"), text);
+            assertTrue(text.matches("(?s).*Key parts\n  Services +OrderService, .*"), text);
             assertTrue(text.contains("src/main/java/shop/OrderService.java:3"), text);
             assertTrue(text.contains("Sells apples"), text);
         }
@@ -105,7 +105,7 @@ class ProjectMapAnswersTest {
         assertTrue(reply("apples").contains("README.md:3"));
         String unknown = reply("why is the zebra purple");
         assertTrue(unknown.contains("Nothing in the files matches"), unknown);
-        assertTrue(unknown.matches("(?s).*Key parts\n  Services +OrderService .*"), unknown);
+        assertTrue(unknown.matches("(?s).*Key parts\n  Services +OrderService, .*"), unknown);
     }
 
     @Test
@@ -161,6 +161,9 @@ class ProjectMapAnswersTest {
             + "    <plugins>\n      <artifactId>spring-boot-maven-plugin</artifactId>\n    </plugins>\n"
             + "  </build>\n</project>\n");
         String text = reply("how do I run this");
+        assertFalse(text.contains("mvn package "), text);
+        assertTrue(text.matches("(?s).*In web \\(cd web\\)\n  npm install +\\[\\d\\]\n  npm run dev .*"), text);
+        text = answers().details(root, "how do I run this");
         for (String row : List.of("mvn package +\\[\\d\\]", "mvn spring-boot:run +\\[\\d\\]",
             "java -jar target/shop-1.0.jar +\\(after package\\) +\\[\\d\\]", "npm install +\\[\\d\\]",
             "npm run dev +-> vite +\\[\\d\\]", "pip install -r requirements.txt +\\[\\d\\]",
@@ -183,7 +186,8 @@ class ProjectMapAnswersTest {
     void overviewIsAHeadlineKeyPartsFlowAndNumberedSources() throws Exception {
         String text = reply("what is the main logic written");
         assertTrue(text.startsWith("Sells apples. [1]\n\n"), text);
-        assertTrue(text.contains("covers orders [2]"), text);
+        assertTrue(text.contains("Services: OrderService exposes placeOrder"), text);
+        assertTrue(text.contains("Flow: OrderService -> Price [2]."), text);
         assertTrue(text.contains("\nKey parts\n"), text);
         assertTrue(text.matches("(?s).*How it fits together\n  OrderService +-> Price +\\[2\\].*"), text);
         assertTrue(text.contains(AnswerLayout.SOURCES + "\n  [1] README.md:3\n  [2] src/main/java/shop/OrderService.java:3,4"),
@@ -200,6 +204,34 @@ class ProjectMapAnswersTest {
         assertTrue(text.startsWith("Entry points, as written in the project files."), text);
         assertTrue(text.matches("(?s).*ShopApplication.java +public static void main.*\\[1\\].*"), text);
         assertTrue(text.contains(AnswerLayout.SOURCES + "\n  [1] src/main/java/shop/ShopApplication.java:4"), text);
+    }
+
+    @Test
+    void noRoleIsCalledOtherAndSingleFilesJoinTheirNeighbour() throws Exception {
+        write("src/main/java/shop/Loner.java", "package shop;\n\nclass Loner {\n    void a() {\n    }\n"
+            + "    void b() {\n    }\n}\n");
+        List<List<String>> rows = CodeViews.keyParts(ProjectMap.load(root));
+        assertEquals(1, rows.size(), rows.toString());
+        assertEquals("Services", rows.get(0).get(0));
+        assertTrue(rows.get(0).get(1).contains("Price"), rows.toString());
+        assertFalse(rows.get(0).get(1).contains("Loner"), rows.toString());
+        assertFalse(reply("what is the main logic written").contains("Other"));
+    }
+
+    @Test
+    void lifecycleScriptsAreNeverListed() throws Exception {
+        write("package.json", "{\n  \"scripts\": {\n    \"postinstall\": \"x\",\n    \"prepack\": \"y\",\n"
+            + "    \"start\": \"node a.js\"\n  }\n}\n");
+        String text = reply("how do I run this");
+        assertTrue(text.contains("npm run start"), text);
+        assertFalse(text.contains("postinstall") || text.contains("prepack"), text);
+    }
+
+    @Test
+    void aModelSummaryThatOnlyRestatesIsNotShown() {
+        String facts = "Sells apples.\nHow it fits together\n  OrderService   -> Price   [2]";
+        assertFalse(ModelRewrite.adds("OrderService uses Price. Sells apples.", facts));
+        assertTrue(ModelRewrite.adds("OrderService uses Price. Orders are priced before apples are sold.", facts));
     }
 
     @Test

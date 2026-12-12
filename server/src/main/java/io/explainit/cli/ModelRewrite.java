@@ -38,11 +38,39 @@ final class ModelRewrite {
         String shortened = bytes.length <= MAX_FACT_BYTES ? facts
             : facts.substring(0, Math.min(facts.length(), MAX_FACT_BYTES * facts.length() / bytes.length));
         try {
-            return accept(model.complete(name, List.of(new LocalInference.Message(LocalInference.Role.SYSTEM, SYSTEM),
+            String accepted = accept(model.complete(name, List.of(
+                new LocalInference.Message(LocalInference.Role.SYSTEM, SYSTEM),
                 new LocalInference.Message(LocalInference.Role.USER, shortened))), facts);
+            return accepted != null && adds(accepted, facts) ? accepted : null;
         } catch (InferenceException | IllegalArgumentException e) {
             return null;
         }
+    }
+
+    /** Words that only join names, as in "A uses B". */
+    private static final java.util.Set<String> JOINING = java.util.Set.of("the", "a", "an", "and", "also", "then",
+        "it", "its", "this", "that", "which", "to", "on", "with", "of", "in", "is", "are", "use", "uses", "using",
+        "used", "by", "call", "calls", "depend", "depends", "rely", "relies", "connect", "connects", "class",
+        "classes", "both", "service", "turn");
+
+    /** True when some sentence is neither copied from the facts nor a restatement of their links. */
+    static boolean adds(String reply, String facts) {
+        String all = " " + String.join(" ", words(facts)) + " ";
+        java.util.Set<String> linked = new java.util.HashSet<>();
+        facts.lines().filter(line -> line.contains("->")).forEach(line -> linked.addAll(words(line)));
+        for (String sentence : reply.split("(?<=[.!?])\\s+")) {
+            List<String> words = words(sentence);
+            if (words.isEmpty() || all.contains(" " + String.join(" ", words) + " ")) continue;
+            if (words.stream().allMatch(word -> JOINING.contains(word) || linked.contains(word))) continue;
+            return true;
+        }
+        return false;
+    }
+
+    /** Lower-case words, without citation numbers. */
+    private static List<String> words(String text) {
+        return java.util.Arrays.stream(text.replaceAll("\\[\\d+\\]", " ").toLowerCase(Locale.ROOT)
+            .split("[^a-z0-9_$]+")).filter(word -> !word.isEmpty()).toList();
     }
 
     static String accept(String reply, String facts) {
