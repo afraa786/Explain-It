@@ -24,8 +24,8 @@ public final class ProjectFactsAnswerer implements QuestionAnswerer {
         + "(?:(?<entry>(?:main\\s+)?entry\\s*-?\\s*points?)|(?<build>build\\s+(?:tool|system)s?)|(?<deps>dependencies))"
         + "|(?:what|which)\\s+(?<build2>build\\s+(?:tool|system))\\s+.{0,40}"
         + "|(?:what|which)\\s+(?<deps2>dependencies|libraries)\\s+.{0,40}"
-        + "|how\\s+(?:do|can|should)\\s+(?:i|we|you)\\s+(?<run>run|start|launch)\\b.{0,40}"
-        + "|how\\s+to\\s+(?<run2>run|start)\\b.{0,40}"
+        + "|how\\s+(?:do|can|should)\\s+(?:i|we|you)\\s+(?<run>run|start|launch|test|build)\\b.{0,40}"
+        + "|how\\s+to\\s+(?<run2>run|start|test|build)\\b.{0,40}"
         + "|list\\s+(?:the\\s+)?(?:(?<deps3>dependencies)|(?<entry2>entry\\s*points?)))"
         + "(?:\\s+(?:of|in|for)\\s+[\\w .-]{1,40})?\\s*\\??\\s*$");
     private static final int MAX_ITEMS = 12;
@@ -35,8 +35,25 @@ public final class ProjectFactsAnswerer implements QuestionAnswerer {
     private final GroundedAnswerService validator;
 
     public ProjectFactsAnswerer(GroundedAnswerService grounded) {
-        this.fallback = grounded;
-        this.validator = grounded;
+        this(grounded, grounded);
+    }
+
+    private ProjectFactsAnswerer(QuestionAnswerer fallback, GroundedAnswerService validator) {
+        this.fallback = fallback;
+        this.validator = validator;
+    }
+
+    /** The answer read from manifests alone, or null when they say nothing about the question. */
+    public static String fromManifests(Path project, String question) throws IOException, InterruptedException {
+        var none = new Answer(Status.INSUFFICIENT_EVIDENCE, "");
+        try {
+            Answer answer = new ProjectFactsAnswerer((folder, asked) -> none,
+                new GroundedAnswerService(null, (io.explainit.inference.ChatInference) null, () -> ""))
+                .answer(project, question);
+            return answer.status() == Status.ANSWERED ? answer.text() : null;
+        } catch (InferenceException e) {
+            return null;
+        }
     }
 
     @Override
@@ -51,13 +68,24 @@ public final class ProjectFactsAnswerer implements QuestionAnswerer {
         Topic topic = topic(question);
         if (topic != null) {
             String prefix = namedChild(project, question);
-            List<EvidenceRetriever.Snippet> facts = facts(project.resolve(prefix), topic).stream()
-                .map(value -> prefix.isEmpty() ? value : new EvidenceRetriever.Snippet(prefix + "/" + value.path(),
-                    value.startLine(), value.endLine(), value.content()))
-                .filter(validator::verifiesExcerpt).toList();
+            // A repository often holds several modules; one with a long list must not hide the others.
+            List<String> modules = prefix.isEmpty() ? ProjectModules.find(project) : List.of(prefix);
+            List<EvidenceRetriever.Snippet> facts = new ArrayList<>();
+            for (String module : modules) {
+                facts(project.resolve(module), topic).stream()
+                    .map(value -> module.isEmpty() ? value : new EvidenceRetriever.Snippet(module + "/" + value.path(),
+                        value.startLine(), value.endLine(), value.content()))
+                    .filter(validator::verifiesExcerpt)
+                    .limit(modules.size() > 1 ? MAX_ITEMS / 2 : Long.MAX_VALUE).forEach(facts::add);
+            }
             if (!facts.isEmpty()) return render(facts);
         }
         return fallback.answer(project, question, history);
+    }
+
+    /** True when the question is normally answered from manifests, without a model. */
+    public static boolean handles(String question) {
+        return topic(question) != null;
     }
 
     private static Topic topic(String question) {
@@ -84,11 +112,22 @@ public final class ProjectFactsAnswerer implements QuestionAnswerer {
     }
 
     private Answer render(List<EvidenceRetriever.Snippet> facts) {
-        StringBuilder text = new StringBuilder("Verified, from project files (read directly, no model):");
-        facts.stream().limit(MAX_ITEMS).forEach(value -> text.append('\n').append(value.citation())
+        StringBuilder text = new StringBuilder("Answer from project files (read directly, no model):");
+        // A line that only opens a JSON block says nothing by itself.
+        List<EvidenceRetriever.Snippet> telling = facts.stream().filter(value -> {
+            String line = value.content().substring(value.content().indexOf(": ") + 2).strip();
+            return !line.endsWith("\": {") && !line.startsWith("import ") && !line.startsWith("const ");
+        }).toList();
+        if (!telling.isEmpty()) facts = telling;
+        facts.stream().limit(MAX_ITEMS * 2).forEach(value -> text.append('\n').append(value.citation())
             .append("  ").append(value.content().substring(value.content().indexOf(": ") + 2).strip()));
-        if (facts.size() > MAX_ITEMS) text.append('\n').append(facts.size() - MAX_ITEMS).append(" more not shown.");
+        if (facts.size() > MAX_ITEMS * 2) text.append('\n').append(facts.size() - MAX_ITEMS * 2).append(" more not shown.");
         return new Answer(Status.ANSWERED, text.toString());
+    }
+
+    /** Entry point lines of one project directory, for the overview answer. */
+    public static List<EvidenceRetriever.Snippet> entryPoints(Path root) throws IOException {
+        return facts(root, Topic.ENTRY);
     }
 
     private static List<EvidenceRetriever.Snippet> facts(Path root, Topic topic) throws IOException {
@@ -105,11 +144,12 @@ public final class ProjectFactsAnswerer implements QuestionAnswerer {
             if (open.find()) section = open.group(1);
             else if (line.startsWith("}")) section = "";
             boolean script = section.equals("scripts") && line.contains("\":") && !line.endsWith("{");
-            boolean entry = line.matches("^\"(main|bin)\"\\s*:.*");
+            boolean entry = line.matches("^\"(main|bin)\"\\s*:.*")
+                || section.equals("bin") && line.contains("\":") && !line.endsWith("{");
             boolean dependency = section.matches("dependencies|devDependencies") && line.contains("\":")
                 && !line.endsWith("{");
             if (run && (entry || script && line.matches(topic == Topic.RUN
-                ? "^\"(start|dev|serve|preview|build)\".*" : "^\"(start|dev|serve)\".*"))
+                ? "^\"(start|dev|serve|preview|build|test)\".*" : "^\"(start|dev|serve)\".*"))
                 || deps && dependency || build && (script && line.startsWith("\"build\"")
                 || line.startsWith("\"packageManager\""))) add(found, "package.json", json, i);
         }

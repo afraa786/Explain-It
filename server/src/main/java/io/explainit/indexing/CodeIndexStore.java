@@ -22,7 +22,7 @@ import java.util.Map;
 import java.util.Set;
 import tools.jackson.databind.ObjectMapper;
 
-/** Transactional, project-local storage for complete index snapshots. */
+/** Transactional, project-local storage for index snapshots, including ones with skipped files. */
 final class CodeIndexStore {
     private static final String DIRECTORY = ".explainit";
     private static final String DATABASE = "code-index.sqlite";
@@ -51,7 +51,7 @@ final class CodeIndexStore {
                 while (rows.next()) {
                     ProjectData project = mapper.readValue(rows.getString(2), ProjectData.class);
                     if (project == null || !rows.getString(1).equals(project.id())
-                        || project.relativePath() == null || project.status() != CodeIndexStatus.COMPLETE) {
+                        || project.relativePath() == null || project.status() == CodeIndexStatus.FAILED) {
                         throw new IOException("Stored project index metadata is invalid.");
                     }
                     projects.add(project);
@@ -92,7 +92,7 @@ final class CodeIndexStore {
                 }
             }
             if (generation < 1 || project == null || !projectId.equals(project.id())
-                || project.status() != CodeIndexStatus.COMPLETE) {
+                || project.status() == CodeIndexStatus.FAILED) {
                 throw new IOException("Stored project index metadata is invalid.");
             }
             List<IndexedFile> files = new ArrayList<>();
@@ -393,7 +393,7 @@ final class CodeIndexStore {
 
     private void validateProject(IndexedProject project, String projectId) throws IOException {
         if (project == null || !projectId.equals(project.getId())
-            || project.getStatus() != CodeIndexStatus.COMPLETE) {
+            || project.getStatus() == CodeIndexStatus.FAILED) {
             throw new IOException("The project index snapshot is not complete.");
         }
         Map<String, IndexedFile> files = new HashMap<>();
@@ -403,7 +403,8 @@ final class CodeIndexStore {
                 || file.getHash() == null || !file.getHash().matches("[0-9a-f]{64}")
                 || (file.getStatus() != IndexedFileStatus.NEW
                     && file.getStatus() != IndexedFileStatus.CHANGED
-                    && file.getStatus() != IndexedFileStatus.UNCHANGED)
+                    && file.getStatus() != IndexedFileStatus.UNCHANGED
+                    && file.getStatus() != IndexedFileStatus.PARTIAL)
                 || !safeRelativePath(file.getRelativePath())
                 || files.put(file.getId(), file) != null || !paths.add(file.getRelativePath())) {
                 throw new IOException("Stored index contains an invalid file.");

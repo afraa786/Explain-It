@@ -90,8 +90,10 @@ public final class HybridEvidenceRetriever implements EvidenceRetriever {
             SemanticEvidence semantic = semantic(projectDirectory, question);
             base = lexical.retrieve(projectDirectory, question);
             store.loadPublished(semantic.root(), semantic.snapshot(), semantic.model(), SourceChunker.VERSION);
-            List<Snippet> fused = fuse(base.snippets(), semantic.snippets());
-            if (IndexEvidenceRetriever.isStructureQuestion(question)) {
+            boolean broad = EvidenceFilter.isBroad(question);
+            List<Snippet> fused = fuse(base.snippets(), semantic.snippets().stream()
+                .filter(snippet -> !broad || !EvidenceFilter.excluded(snippet.path(), question)).toList());
+            if (broad || IndexEvidenceRetriever.isStructureQuestion(question)) {
                 List<Snippet> prioritized = new ArrayList<>();
                 base.snippets().stream().limit(3).forEach(prioritized::add);
                 for (Snippet snippet : fused) {

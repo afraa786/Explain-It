@@ -22,6 +22,7 @@ public final class CodeIndexIssue {
         OWNERSHIP_BOUNDARY_INVALID,
         FILE_UNREADABLE,
         MALFORMED_SOURCE,
+        SNAPSHOT_NOT_SAVED,
         UNSUPPORTED_FILE,
         BINARY_FILE_SKIPPED,
         SENSITIVE_FILE_SKIPPED,

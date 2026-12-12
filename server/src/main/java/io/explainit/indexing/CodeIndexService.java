@@ -51,6 +51,19 @@ public final class CodeIndexService {
     private final CodeIndexStore store = new CodeIndexStore();
     private final Map<String, IndexedProject> previousIndexes = new HashMap<>();
     private final Map<String, IndexedProject> partialIndexes = new HashMap<>();
+    /** Told how far the file loop of one project has got. */
+    public interface ProgressListener {
+        void files(String project, int done, int total);
+    }
+
+    private ProgressListener progress = (project, done, total) -> { };
+
+    public void setProgressListener(ProgressListener listener) {
+        progress = listener == null ? (project, done, total) -> { } : listener;
+    }
+
+    /** Lets tests simulate a crash part way through a run. */
+    java.util.function.Consumer<String> beforeFile = relative -> { };
 
     public CodeIndexService() {
         this(new ProjectDiscoveryService());
@@ -189,7 +202,7 @@ public final class CodeIndexService {
             }
             eligibleProjects++;
 
-            ProjectIndexOutcome outcome = indexProject(project, canonicalRoot, !discoveryPartial);
+            ProjectIndexOutcome outcome = indexProject(project, canonicalRoot, discoveryPartial);
             IndexedProject snapshot = outcome.project;
             if (discoveryPartial
                 && snapshot.getStatus() == CodeIndexStatus.COMPLETE) {
@@ -200,8 +213,7 @@ public final class CodeIndexService {
             newFiles.addAll(outcome.newFiles);
             changedFiles.addAll(outcome.changedFiles);
             unchangedFiles.addAll(outcome.unchangedFiles);
-            boolean traversalComplete =
-                !discoveryPartial && outcome.project.getStatus() == CodeIndexStatus.COMPLETE;
+            boolean traversalComplete = outcome.traversalComplete;
             if (traversalComplete) {
                 deletedFiles.addAll(outcome.deletedFiles);
             }
@@ -215,7 +227,12 @@ public final class CodeIndexService {
             );
             if (snapshot.getStatus() == CodeIndexStatus.PARTIAL) {
                 partial = true;
-                partialIndexes.put(project.getId(), snapshot);
+                if (outcome.saved) {
+                    previousIndexes.put(project.getId(), snapshot);
+                    partialIndexes.remove(project.getId());
+                } else {
+                    partialIndexes.put(project.getId(), snapshot);
+                }
             } else if (snapshot.getStatus() == CodeIndexStatus.FAILED) {
                 partial = true;
                 failedProjects++;
@@ -265,7 +282,7 @@ public final class CodeIndexService {
     private ProjectIndexOutcome indexProject(
         DiscoveredProject project,
         Path canonicalRoot,
-        boolean allowCommit
+        boolean discoveryPartial
     ) {
         List<CodeIndexIssue> issues = new ArrayList<>();
         final Path projectRoot;
@@ -358,14 +375,19 @@ public final class CodeIndexService {
             ? Collections.emptyMap()
             : filesByRelativePath(previous);
         Map<String, IndexedFile> currentFiles = new LinkedHashMap<>();
+        Set<String> skippedFiles = new HashSet<>();
         List<IndexedSymbol> symbols = new ArrayList<>();
         List<IndexedRelationship> relationships = new ArrayList<>();
         List<String> newFileNames = new ArrayList<>();
         List<String> changedFileNames = new ArrayList<>();
         List<String> unchangedFileNames = new ArrayList<>();
 
+        int done = 0;
+        int total = scan.getFiles().size();
         for (Path file : scan.getFiles()) {
+            progress.files(project.getName(), ++done, total);
             String relative = scan.relativePath(file);
+            beforeFile.accept(relative);
             if (scan.isSensitiveFile(file)) {
                 issues.add(new CodeIndexIssue(
                     CodeIndexIssue.Code.SENSITIVE_FILE_SKIPPED,
@@ -417,6 +439,7 @@ public final class CodeIndexService {
                     project.getId()
                 ));
                 partial = true;
+                skippedFiles.add(relative);
                 continue;
             }
 
@@ -431,6 +454,7 @@ public final class CodeIndexService {
                     project.getId()
                 ));
                 partial = true;
+                skippedFiles.add(relative);
                 continue;
             }
             IndexedFile previousFile = previousFiles.get(relative);
@@ -489,6 +513,7 @@ public final class CodeIndexService {
                     project.getId()
                 ));
                 partial = true;
+                skippedFiles.add(relative);
                 continue;
             }
             if (parsed.isMalformed()) {
@@ -513,6 +538,8 @@ public final class CodeIndexService {
                         + "\0"
                         + parsedSymbol.getSignature()
                 );
+                // The heuristic parsers can report one declaration twice; a snapshot needs unique ids.
+                if (symbolIds.contains(symbolId)) continue;
                 IndexedSymbol symbol = new IndexedSymbol(
                     symbolId,
                     project.getId(),
@@ -551,7 +578,9 @@ public final class CodeIndexService {
                     parsedRelationship.getTargetQualifiedName(),
                     parsedRelationship.getType()
                 );
-                fileRelationships.add(relationship);
+                if (fileRelationships.stream().noneMatch(value -> value.getId().equals(relationship.getId()))) {
+                    fileRelationships.add(relationship);
+                }
             }
             relationships.addAll(fileRelationships);
 
@@ -576,10 +605,17 @@ public final class CodeIndexService {
         }
 
         partial |= scan.isPartial();
+        // Losing a single file is a per-file problem; anything else may have hidden many files.
+        boolean traversalFailed = scan.isPartial() && (scan.getIssues().isEmpty()
+            || scan.getIssues().stream().anyMatch(issue -> !affectsOneFile(issue.getCode())));
+        scan.getIssues().stream()
+            .filter(issue -> issue.getCode() == FileTraversalIssue.Code.UNREADABLE_FILE)
+            .forEach(issue -> skippedFiles.add(issue.getRelativePath()));
+        boolean traversalComplete = !discoveryPartial && !traversalFailed;
         List<String> deletedFileNames = new ArrayList<>();
-        if (!partial) {
+        if (traversalComplete) {
             for (String relative : previousFiles.keySet()) {
-                if (!currentFiles.containsKey(relative)) {
+                if (!currentFiles.containsKey(relative) && !skippedFiles.contains(relative)) {
                     deletedFileNames.add(relative);
                 }
             }
@@ -588,19 +624,32 @@ public final class CodeIndexService {
             issues.add(mapTraversalIssue(issue, project.getId()));
         }
 
+        // An incomplete run may create the first snapshot but never replaces a saved one.
+        boolean save = !Thread.currentThread().isInterrupted()
+            && (traversalComplete || loaded.project() == null);
+        if (!save) {
+            issues.add(new CodeIndexIssue(
+                CodeIndexIssue.Code.SNAPSHOT_NOT_SAVED,
+                CodeIndexIssue.Severity.WARNING,
+                project.getRelativePath(),
+                "The run was incomplete, so the previous index was kept.",
+                true,
+                project.getId()
+            ));
+        }
         IndexedProject indexedProject = new IndexedProject(
             project.getId(),
             project.getName(),
             project.getRelativePath(),
             project.getEcosystem(),
-            partial ? CodeIndexStatus.PARTIAL : CodeIndexStatus.COMPLETE,
+            partial || discoveryPartial ? CodeIndexStatus.PARTIAL : CodeIndexStatus.COMPLETE,
             project.isContainer(),
             new ArrayList<>(currentFiles.values()),
             symbols,
             relationships,
             issues
         );
-        if (!partial && allowCommit) {
+        if (save) {
             try {
                 store.save(projectRoot, indexedProject, loaded.generation());
             } catch (IOException | SecurityException e) {
@@ -616,14 +665,23 @@ public final class CodeIndexService {
                     List.of(), List.of());
             }
         }
-        return outcome(
+        return new ProjectIndexOutcome(
             indexedProject,
             issues,
             newFileNames,
             changedFileNames,
             unchangedFileNames,
-            deletedFileNames
+            deletedFileNames,
+            traversalComplete,
+            save
         );
+    }
+
+    private static boolean affectsOneFile(FileTraversalIssue.Code code) {
+        return code == FileTraversalIssue.Code.MAX_TEXT_FILE_SIZE_EXCEEDED
+            || code == FileTraversalIssue.Code.UNREADABLE_FILE
+            || code == FileTraversalIssue.Code.SENSITIVE_FILE_SKIPPED
+            || code == FileTraversalIssue.Code.SYMBOLIC_LINK_SKIPPED;
     }
 
     private IndexedProject failedProject(
@@ -676,7 +734,9 @@ public final class CodeIndexService {
             newFiles,
             changedFiles,
             unchangedFiles,
-            deletedFiles
+            deletedFiles,
+            false,
+            false
         );
     }
 
@@ -1173,6 +1233,8 @@ public final class CodeIndexService {
         private final List<String> changedFiles;
         private final List<String> unchangedFiles;
         private final List<String> deletedFiles;
+        private final boolean traversalComplete;
+        private final boolean saved;
 
         private ProjectIndexOutcome(
             IndexedProject project,
@@ -1180,9 +1242,13 @@ public final class CodeIndexService {
             List<String> newFiles,
             List<String> changedFiles,
             List<String> unchangedFiles,
-            List<String> deletedFiles
+            List<String> deletedFiles,
+            boolean traversalComplete,
+            boolean saved
         ) {
             this.project = project;
+            this.traversalComplete = traversalComplete;
+            this.saved = saved;
             this.issues = issues;
             this.newFiles = newFiles;
             this.changedFiles = changedFiles;

@@ -53,7 +53,7 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
         Path root;
         try {
             project = index.restoreProject(projectDirectory).orElseThrow(() ->
-                new IndexUnavailableException("No complete index exists for this project."));
+                new IndexUnavailableException("No index exists for this project."));
             root = projectDirectory.toAbsolutePath().normalize().toRealPath(LinkOption.NOFOLLOW_LINKS);
         } catch (IndexUnavailableException e) {
             throw e;
@@ -73,7 +73,8 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
         Set<String> questionTerms = words(question);
         questionTerms.removeAll(STOP_WORDS);
         questionTerms.removeIf(value -> value.length() < 3 && !value.equals("db"));
-        if (questionTerms.isEmpty()) return new Result(List.of(), List.of());
+        boolean broad = EvidenceFilter.isBroad(question);
+        if (questionTerms.isEmpty() && !broad) return new Result(List.of(), List.of());
         boolean termsLimited = questionTerms.size() > 32;
         Set<String> original = termsLimited
             ? new LinkedHashSet<>(questionTerms.stream().limit(32).toList()) : questionTerms;
@@ -95,7 +96,13 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
         }
         List<Candidate> files = new ArrayList<>();
         boolean ownershipChanged = false;
+        // For broad questions, the files that declare the most are a good place to start.
+        Set<String> largest = !broad ? Set.of() : symbols.entrySet().stream()
+            .sorted(Comparator.<Map.Entry<String, List<IndexedSymbol>>>comparingInt(entry -> entry.getValue().size())
+                .reversed().thenComparing(Map.Entry::getKey))
+            .limit(5).map(Map.Entry::getKey).collect(java.util.stream.Collectors.toSet());
         for (IndexedFile file : project.getFiles()) {
+            if (broad && EvidenceFilter.excluded(file.getRelativePath(), question)) continue;
             Path relative = Path.of(file.getRelativePath().replace('/', java.io.File.separatorChar));
             if (excludedSubtrees.stream().anyMatch(relative::startsWith)) {
                 ownershipChanged = true;
@@ -114,15 +121,19 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
                     + Math.min(3, relationships.getOrDefault(file.getId(), List.of()).size())
                 : 0;
             int entryScore = architectureQuestion ? structurePriority(file.getRelativePath()) : 0;
+            int broadScore = broad ? broadBoost(file.getRelativePath()) + (largest.contains(file.getId()) ? 4 : 0) : 0;
             files.add(new Candidate(file, score(words(metadata.toString()), original, terms)
-                + structuralScore + entryScore));
+                + structuralScore + entryScore + broadScore));
         }
         files.sort(Comparator.comparingInt(Candidate::score).reversed()
             .thenComparing(value -> value.file().getRelativePath()));
 
         List<RankedSnippet> matches = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
-        warnings.add("Only files in the last complete index were searched; reindex after adding files.");
+        if (project.getStatus() == io.explainit.indexing.CodeIndexStatus.PARTIAL) {
+            warnings.add("Index is partial (" + project.getSkippedFileCount() + " files skipped)");
+        }
+        warnings.add("Only indexed files were searched; reindex after adding files.");
         if (termsLimited) warnings.add("Search used only the first 32 distinct question terms.");
         if (ownershipChanged) warnings.add("Project ownership changed; rerun index.");
         boolean stale = false;
@@ -195,7 +206,7 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
             for (Path path : live.getFiles()) {
                 String relative = live.relativePath(path);
                 int priority = structurePriority(relative);
-                if (priority == 0 || indexedPaths.contains(relative)
+                if (priority == 0 || indexedPaths.contains(relative) || EvidenceFilter.excluded(relative, question)
                     || !(isRootManifest(relative) || relative.startsWith("src/pages/") && relative.endsWith(".astro"))) {
                     continue;
                 }
@@ -231,10 +242,43 @@ public final class IndexEvidenceRetriever implements EvidenceRetriever {
             if (live.isPartial()) warnings.add("Some live manifest or entry-file evidence could not be inspected.");
             warnings.add("Manifest and unsupported entry-file excerpts are read live and are not indexed.");
         }
+        if (broad) readmeIntroduction(root, architectureQuestion ? 130 : 12).ifPresent(matches::add);
         if (stale) warnings.add("Some indexed files changed or could not be read safely; rerun index.");
         matches.sort(Comparator.comparingInt(RankedSnippet::score).reversed()
             .thenComparing(value -> value.snippet().path()));
         return new Result(matches.stream().limit(MAX_SNIPPETS).map(RankedSnippet::snippet).toList(), warnings);
+    }
+
+    private static int broadBoost(String path) {
+        String lower = path.toLowerCase(Locale.ROOT);
+        String name = lower.substring(lower.lastIndexOf('/') + 1);
+        if (name.equals("pom.xml") || name.equals("package.json") || name.startsWith("build.gradle")) return 8;
+        if (name.matches("(main|index|app|server|application|.*application|.*cli)\\.[a-z0-9]+")) return 6;
+        if (name.matches(".*(config|configuration|settings|properties)\\.[a-z0-9]+") || name.endsWith(".toml")
+            || name.endsWith(".yml") || name.endsWith(".yaml")) return 4;
+        return 0;
+    }
+
+    /** The first paragraph of README.md, read live, as ordinary evidence. */
+    private static java.util.Optional<RankedSnippet> readmeIntroduction(Path root, int score) throws IOException {
+        Path readme = root.resolve("README.md");
+        if (!java.nio.file.Files.isRegularFile(readme, LinkOption.NOFOLLOW_LINKS)
+            || java.nio.file.Files.size(readme) > 1024 * 1024) return java.util.Optional.empty();
+        String[] lines = new String(java.nio.file.Files.readAllBytes(readme), java.nio.charset.StandardCharsets.UTF_8)
+            .split("\r?\n");
+        int start = 0;
+        while (start < lines.length && !lines[start].matches("\\s*[A-Za-z].*")) start++;
+        if (start == lines.length) return java.util.Optional.empty();
+        StringBuilder content = new StringBuilder();
+        int end = start;
+        for (int i = start; i < lines.length && i < start + 6 && !lines[i].isBlank(); i++) {
+            String line = lines[i].length() > MAX_LINE_CHARS
+                ? lines[i].substring(0, MAX_LINE_CHARS) + Snippet.TRUNCATION_MARKER : lines[i];
+            content.append(i + 1).append(": ").append(line).append('\n');
+            end = i;
+        }
+        return java.util.Optional.of(new RankedSnippet(score,
+            new Snippet("README.md", start + 1, end + 1, content.toString())));
     }
 
     static boolean isStructureQuestion(String question) {

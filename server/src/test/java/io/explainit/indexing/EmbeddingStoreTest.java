@@ -280,10 +280,10 @@ class EmbeddingStoreTest {
         assertEquals(initial, store.loadReusable(root, snapshot, model, 1));
         Files.writeString(root.resolve("src/A.java"), "class Broken {\n");
         assertEquals(CodeIndexStatus.PARTIAL, new CodeIndexService().index(root).getStatus());
-        assertThrows(java.io.IOException.class, () -> store.loadReusable(root, store.snapshot(root), model, 1));
         assertThrows(java.io.IOException.class,
             () -> store.publishComplete(root, snapshot, model, 1, chunks(initial), initial));
         Files.writeString(root.resolve("src/A.java"), "class A { void run() {} }\n");
+        assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
         assertEquals(initial, store.loadReusable(root, store.snapshot(root), model, 1));
     }
 

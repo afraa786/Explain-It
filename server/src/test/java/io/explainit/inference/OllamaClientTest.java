@@ -44,8 +44,8 @@ class OllamaClientTest {
         assertTrue(request.get().contains("\"model\":\"small\""));
         assertTrue(request.get().contains("\"stream\":false"));
         assertTrue(request.get().contains("\"content\":\"Hello\""));
-        assertTrue(request.get().contains("\"num_ctx\":8192"));
-        assertTrue(request.get().contains("\"num_predict\":1536"));
+        assertTrue(request.get().contains("\"num_ctx\":4096"));
+        assertTrue(request.get().contains("\"num_predict\":350"));
     }
 
     @Test

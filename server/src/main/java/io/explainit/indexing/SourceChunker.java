@@ -19,7 +19,7 @@ public final class SourceChunker {
     public record SourceChunk(String projectId, String relativePath, EmbeddingStore.Chunk chunk, String text) { }
 
     public List<SourceChunk> chunk(Path root, IndexedProject project) throws IOException {
-        if (project.getStatus() != CodeIndexStatus.COMPLETE) {
+        if (project.getStatus() == CodeIndexStatus.FAILED) {
             throw new IOException("Only a complete code index can be chunked.");
         }
         Map<String, List<IndexedSymbol>> symbols = new HashMap<>();

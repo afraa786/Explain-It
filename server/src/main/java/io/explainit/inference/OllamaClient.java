@@ -19,13 +19,30 @@ import tools.jackson.databind.ObjectMapper;
 
 public final class OllamaClient implements LocalInference {
     private static final URI DEFAULT_ENDPOINT = URI.create("http://127.0.0.1:11434");
-    private static final int CONTEXT_TOKENS = 8192;
-    private static final int RESPONSE_TOKENS = 1536;
+    private static final int CONTEXT_TOKENS = 4096;
+    private static final int RESPONSE_TOKENS = 350;
+    private static final String KEEP_ALIVE = "30m";
+    private static final ThreadLocal<java.time.Instant> DEADLINE = new ThreadLocal<>();
     private final URI endpoint;
     private final HttpClient client;
     private final Duration statusTimeout;
     private final Duration completionTimeout;
     private final ObjectMapper mapper = new ObjectMapper();
+
+    /** Bounds every completion made by this thread, retries included, until cleared with null. */
+    public static void deadline(java.time.Instant deadline) {
+        if (deadline == null) DEADLINE.remove();
+        else DEADLINE.set(deadline);
+    }
+
+    /** Loads the model into memory so the first question does not wait for it. */
+    public void warm(String model) throws InferenceException, InterruptedException {
+        LocalInference.validateModelName(model);
+        String body = mapper.writeValueAsString(Map.of("model", model, "messages", List.of(), "stream", false,
+            "keep_alive", KEEP_ALIVE, "options", Map.of("num_ctx", CONTEXT_TOKENS)));
+        send(HttpRequest.newBuilder(endpoint.resolve("/api/chat")).timeout(completionTimeout)
+            .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build());
+    }
 
     public OllamaClient() {
         this(DEFAULT_ENDPOINT, Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofMinutes(5));
@@ -149,14 +166,21 @@ public final class OllamaClient implements LocalInference {
         payload.put("model", model);
         payload.put("messages", payloadMessages);
         payload.put("stream", false);
-        payload.put("keep_alive", "10m");
+        payload.put("keep_alive", KEEP_ALIVE);
         payload.put("options", json
             ? Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS, "temperature", temperature)
             : Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS));
         if (json) payload.put("format", schema == null ? "json" : schema);
         String body = mapper.writeValueAsString(payload);
+        Duration timeout = completionTimeout;
+        if (DEADLINE.get() != null) {
+            timeout = Duration.between(java.time.Instant.now(), DEADLINE.get());
+            if (timeout.isNegative() || timeout.isZero()) {
+                throw new InferenceException(InferenceException.Reason.TIMEOUT, "The model timed out.");
+            }
+        }
         HttpRequest request = HttpRequest.newBuilder(endpoint.resolve("/api/chat"))
-            .timeout(completionTimeout).header("Content-Type", "application/json")
+            .timeout(timeout).header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body)).build();
         JsonNode response = parse(send(request));
         if (response.path("done_reason").isString()
@@ -201,7 +225,8 @@ public final class OllamaClient implements LocalInference {
             return response.body();
         } catch (HttpTimeoutException e) {
             throw new InferenceException(InferenceException.Reason.TIMEOUT,
-                "Ollama request timed out. Check the local runtime, retry, or select a smaller local model.", e);
+                "The model timed out: Ollama request exceeded its time limit. Retry, raise EXPLAINIT_CHAT_TIMEOUT, "
+                    + "or select a smaller local model.", e);
         } catch (IOException e) {
             throw new InferenceException(InferenceException.Reason.UNAVAILABLE,
                 "Cannot connect to the local Ollama runtime.", e);

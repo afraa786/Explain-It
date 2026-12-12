@@ -62,7 +62,7 @@ class SemanticIndexCommandTest {
     }
 
     @Test
-    void partialIndexDoesNotInvokeSemanticGeneration() throws Exception {
+    void partialIndexStillInvokesSemanticGeneration() throws Exception {
         Path root = project("partial");
         AtomicInteger calls = new AtomicInteger();
         SemanticIndexer semantic = (directory, projectId, progress) -> {
@@ -73,11 +73,8 @@ class SemanticIndexCommandTest {
         Files.writeString(root.resolve("src/Main.java"), "class Broken {\n");
         StringWriter out = new StringWriter();
         assertEquals(0, command(out, new StringWriter(), semantic).execute(root.toString()));
-        assertTrue(out.toString().contains("Semantic indexing skipped"));
-        assertEquals(1, calls.get());
-        assertEquals(1, command(new StringWriter(), new StringWriter(), semantic)
-            .execute("--retry-embeddings", root.toString()));
-        assertEquals(1, calls.get());
+        assertTrue(out.toString().contains("Index saved as partial, 1 files skipped."), out.toString());
+        assertEquals(2, calls.get());
     }
 
     @Test

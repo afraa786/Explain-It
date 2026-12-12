@@ -104,7 +104,8 @@ class IndexEvidenceRetrieverTest {
         assertThrows(IndexUnavailableException.class, () -> retriever.retrieve(root, "app"));
         Files.writeString(root.resolve("src/App.java"), "class App {\n");
         assertEquals(CodeIndexStatus.PARTIAL, new CodeIndexService().index(root).getStatus());
-        assertThrows(IndexUnavailableException.class, () -> retriever.retrieve(root, "app"));
+        assertTrue(retriever.retrieve(root, "app").warnings()
+            .contains("Index is partial (1 files skipped)"));
     }
 
     @Test

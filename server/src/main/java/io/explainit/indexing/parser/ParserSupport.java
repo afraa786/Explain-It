@@ -153,41 +153,52 @@ public final class ParserSupport {
         return result;
     }
 
+    /**
+     * Delimiter check for the brace languages (Java, Kotlin, C#, Go). Comments and literals are
+     * skipped as whole tokens. Anything ambiguous is treated as balanced: a false "malformed"
+     * report is worse than a missed one.
+     */
     static boolean balanced(String content) {
         int braces = 0;
         int brackets = 0;
         int parentheses = 0;
-        boolean inSingle = false;
-        boolean inDouble = false;
-        boolean inBlockComment = false;
-        for (int i = 0; i < content.length(); i++) {
+        int length = content.length();
+        for (int i = 0; i < length; i++) {
             char current = content.charAt(i);
-            char next = i + 1 < content.length() ? content.charAt(i + 1) : '\0';
-            if (inBlockComment) {
-                if (current == '*' && next == '/') {
-                    inBlockComment = false;
-                    i++;
+            if (content.startsWith("//", i)) {
+                int end = content.indexOf('\n', i);
+                i = end < 0 ? length : end;
+            } else if (content.startsWith("/*", i)) {
+                int end = content.indexOf("*/", i + 2);
+                if (end < 0) return false;
+                i = end + 1;
+            } else if (content.startsWith("\"\"\"", i)) {
+                // Java text block, or a Kotlin/C# raw string.
+                int end = i + 3;
+                while (end < length && !content.startsWith("\"\"\"", end)) {
+                    end += content.charAt(end) == '\\' ? 2 : 1;
                 }
-                continue;
-            }
-            if (inSingle || inDouble) {
-                if (current == '\\') {
-                    i++;
-                } else if ((inSingle && current == '\'') || (inDouble && current == '"')) {
-                    inSingle = false;
-                    inDouble = false;
+                if (end >= length) return false;
+                i = end + 2;
+            } else if (content.startsWith("@\"", i)) {
+                // C# verbatim string: a doubled quote is a literal quote.
+                int end = i + 2;
+                while (end < length && (content.charAt(end) != '"' || content.startsWith("\"\"", end))) {
+                    end += content.charAt(end) == '"' ? 2 : 1;
                 }
-                continue;
-            }
-            if (current == '/' && next == '*') {
-                inBlockComment = true;
-                i++;
-            } else if (current == '/' && next == '/') {
-                while (i < content.length() && content.charAt(i) != '\n') i++;
-            } else if (current == '\'') {
-                inSingle = true;
-            } else if (current == '"') {
-                inDouble = true;
+                i = end;
+            } else if (current == '`') {
+                int end = content.indexOf('`', i + 1);
+                i = end < 0 ? length : end;
+            } else if (current == '"' || current == '\'') {
+                int end = i + 1;
+                while (end < length && content.charAt(end) != current && content.charAt(end) != '\n') {
+                    end += content.charAt(end) == '\\' ? 2 : 1;
+                }
+                i = end;
+            } else if (current == '\\' && i + 1 < length && content.charAt(i + 1) == 'u') {
+                // A unicode escape in code can stand for any delimiter.
+                return true;
             } else if (current == '{') {
                 braces++;
             } else if (current == '}') {
@@ -205,8 +216,7 @@ public final class ParserSupport {
                 return false;
             }
         }
-        return braces == 0 && brackets == 0 && parentheses == 0
-            && !inSingle && !inDouble && !inBlockComment;
+        return braces == 0 && brackets == 0 && parentheses == 0;
     }
 
     static int braceDepth(String[] lines, int lineIndex) {

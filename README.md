@@ -11,7 +11,8 @@ A local command-line tool with two features:
 
 - Java 17 or newer
 - Node.js 18 or newer
-- Ollama, for Q&A and semantic search (`scan` and `index` work without it)
+- Ollama, for model answers and semantic search. `scan`, `index` and answers
+  read from project files work without it.
 
 ## Install
 
@@ -35,29 +36,63 @@ Run these from a project root.
 
 | Command | What it does |
 | --- | --- |
-| `explainit` | Interactive assistant |
+| `explainit` | In a terminal: arrow-key menu for scan, index, chat and doctor |
+| `explainit repl` | Interactive assistant for one project |
 | `explainit --help` | List commands |
 | `explainit --version` | Print the version |
 | `explainit doctor` | Check the local setup |
 | `explainit scan . --json` | The same technology inventory as JSON |
-| `explainit chat .` | Chat across the indexed projects in this folder |
-| `explainit index .` | Index the project in this directory |
+| `explainit chat .` | Chat about the projects in this folder |
+| `explainit index .` | Index the projects in this directory (`--verbose` lists skipped files) |
 | `explainit ask "How does login work?"` | Ask about the indexed project |
 | `explainit scan .` | Technology inventory of every project in a folder |
 | `explainit projects` | List projects from the latest scan |
 | `explainit profile` | Show technology evidence from the latest scan |
 
 The chat model defaults to `llama3.1:8b`. Set `EXPLAINIT_MODEL` to use another
-local model.
+local model. If the default is not installed, `explainit chat` says so, shows the
+`ollama pull` command and uses another installed model.
 
 ## Chat answers
 
-- Questions about entry points, how to run, build tool or dependencies are
-  answered without a model, as exact lines from manifests and conventional files
-  with `file:line` citations. These files are read directly, not from the index.
-- Other questions go to the model. Each statement is checked on its own; only
-  passing statements are shown, unchanged, followed by how many were left out.
-- If none pass, after one retry you get "Unverified evidence (not an answer)".
+`explainit chat <folder>` answers from the files themselves. No index, model or
+Ollama is needed, and every answer cites `file:line`:
+
+- languages, technologies, frameworks, "what is this built with"
+- main logic, architecture, "what does this project do": README introduction,
+  core classes ranked by references, size and naming, and how they connect
+- "how does indexing work", "where is validation done": classes and methods
+  named after those words
+- "explain ChatCommand": what it declares, uses and is used by
+- entry points, run, test and build commands, dependencies
+- across a folder: "what are my projects about?", "which use React?", "what do I
+  know best?"
+
+Any other question gets the best matching lines from a keyword search, or says
+that nothing matched closely and shows the project's core classes. "Purpose" is
+read from names and signatures only, so it is not an explanation of behaviour.
+
+Chat needs no index and writes nothing into your project: its project map is
+cached under `%LOCALAPPDATA%\explainit\<hash of the folder path>` (elsewhere,
+`~/.cache/explainit`). `explainit index` still stores its index in the project's
+`.explainit` folder.
+
+If Ollama is running, a short summary by the local model may appear after an
+answer. It is labelled not verified, is dropped if it names something the facts
+do not, and can be ignored: typing the next question cancels it. The limit is
+150 seconds (`EXPLAINIT_CHAT_TIMEOUT`). `explainit ask` still uses the model with
+checked citations.
+
+| Chat command | What it does |
+| --- | --- |
+| `/index` | Re-index this folder |
+| `/scan` | Show the technologies found in the files |
+| `/projects` | List projects and their index state |
+| `/model` | Show the chat model and time limit |
+| `/verbose` | Toggle timings and the full list of files not indexed |
+| `/help`, `/exit` | Help, leave |
+
+Anything starting with `/` is never sent to the model.
 
 ## Scanning large folders
 
@@ -105,22 +140,22 @@ TESTING
     web: package.json (jest)
 
 > explainit index web
-Index status: COMPLETE
+Index COMPLETE: 1 projects, 1 files, 1 symbols, 0 problems.
 > explainit chat .
 > Where is HTTP handling set up in web?
 Model interpretation; verify statements against the cited source.
 Inference: The HTTP handling is set up in the app. [web/src/app.ts:1-2]
 > How does pytool work?
-ERROR: Project pytool has no usable index. Run: explainit index <project-folder>
+ERROR: Project pytool has no usable index. Use /index to index this folder.
 ```
 
 ## Limits
 
-- `chat` only searches indexed projects. `explainit index <folder>` indexes each
-  project separately; a project that fails (for example an invalid manifest) is
-  reported and not saved, and the others are still usable.
+- Model answers only search indexed projects. `explainit index <folder>` indexes
+  each project separately. A file that cannot be parsed or read is skipped and
+  the index is saved as partial.
 - A folder with only a `requirements.txt` is scanned but cannot be indexed, so
-  `chat` cannot answer about it.
+  `chat` can only give answers read from its files.
 - A question that names a project folder is answered from that project.
   Otherwise evidence is taken from up to 12 projects, six snippets in total, so
   broad questions about all your work are answered better by `scan`.
@@ -240,16 +275,17 @@ Each analyzed project stores its complete index in `.explainit\code-index.sqlite
 The index contains paths, imports, symbols, and relationships, not copies of
 source files. Add `.explainit/` to the project's Git ignore rules if needed.
 A later index command against the same scan root reuses unchanged files.
-Partial or failed updates leave the last complete snapshot intact; corrupt
-or incompatible stores produce an error rather than being replaced. The
-interactive assistant and `ask` restore the current project's complete index.
+A malformed or unreadable file is skipped and the snapshot is saved as partial.
+A run that was interrupted, crashed, hit a traversal limit or met an invalid
+manifest never replaces a saved snapshot. Corrupt or incompatible stores produce
+an error rather than being replaced. The interactive assistant and `ask` restore
+the current project's saved index.
 The source index skips binary assets and unsupported file types without treating
 them as indexed source. In particular, Astro components (`.astro`), SVG, CSS,
 PHP and MDX/Markdoc (`.mdoc`) are not parsed; supported neighboring source files
 can still be indexed and embedded. Index output reports skipped and failed files.
-Unreadable or malformed supported source makes the run partial; fix the reported
-files or traversal limits and rerun `explainit index <directory>`. Partial
-diagnostics are shown for the current run but are not persisted across processes.
+Unreadable or malformed supported source makes the run partial; fix the
+reported files and run `explainit index <directory>` again.
 The source parsers for Java, JavaScript/JSX, TypeScript/TSX, Python, Go,
 Kotlin and C# use heuristic extraction and do not support every language
 construct. C/C++, Rust, PHP, HTML/CSS, Vue, Svelte and Astro are recognized

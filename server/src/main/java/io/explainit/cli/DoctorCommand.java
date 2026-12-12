@@ -78,6 +78,10 @@ public final class DoctorCommand implements Callable<Integer> {
                 out.println("  Fix: set EXPLAINIT_MODEL or use --model.");
             } else {
                 chat = checkModel(out, "Chat model " + model, model, models);
+                if (!chat && model.equals(LocalInferenceConfiguration.DEFAULT_MODEL)) {
+                    LocalInferenceConfiguration.fallback(models).ifPresent(name ->
+                        out.println("  Until then, chat uses the installed model " + name + "."));
+                }
             }
             String embedding = embeddingModel.get();
             boolean semantic = checkModel(out, "Embedding model " + embedding, embedding, models);

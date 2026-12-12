@@ -34,13 +34,14 @@ function Landing({ navigate }: { navigate: (page: Page) => void }) {
         <h1>Understand any codebase.<br/><em>Ask anything.</em></h1>
         <p>Your local-first AI codebase intelligence CLI. Explore architecture, trace dependencies, search semantically, and understand how your code works.</p>
         <div className="hero-actions"><button className="button primary" onClick={() => navigate('dashboard')}>Open dashboard <ArrowRight size={16}/></button><a className="button secondary" href="https://github.com/afraa786/Explain-It" target="_blank" rel="noreferrer"><Github size={16}/> View on GitHub</a></div>
+        <p className="example-note">The dashboard runs locally with the CLI; this hosted page cannot access your projects.</p>
         <div className="hero-note"><span>01</span> YOUR CODE STAYS YOURS <span className="line"/> BUILT FOR DEVELOPERS</div>
       </div>
       <div className="terminal hero-terminal"><div className="terminal-bar"><div className="dots"><b/><b/><b/></div><span>GET STARTED / TERMINAL</span><Terminal size={14}/></div>
-        <div className="terminal-body"><div className="small-label">INSTALL THE CLI <span className="tag">v0.1.1</span></div><CopyCommand command="npm install -g @appu_chippo/explainit"/>
-          <div className="small-label space">GET STARTED</div><CopyCommand command="explainit --help"/><CopyCommand command="cd your-project"/><CopyCommand command="explainit"/>
+        <div className="terminal-body"><div className="small-label">INSTALL THE CLI <span className="tag">v0.1.2</span></div><CopyCommand command="npm install -g @appu_chippo/explainit"/>
+          <div className="small-label space">GET STARTED</div><CopyCommand command="explainit --help"/><CopyCommand command="explainit doctor"/><div className="small-label space">SINGLE PROJECT</div><CopyCommand command="cd your-project"/><CopyCommand command="explainit"/><div className="small-label space">PROJECTS FOLDER</div><CopyCommand command="explainit scan <projects-folder>"/><CopyCommand command="explainit chat <projects-folder>"/>
           <div className="small-label space">OR RUN DIRECTLY</div><CopyCommand command="npx @appu_chippo/explainit"/>
-          <p className="terminal-foot">Requires Node.js 18+ and Java 17+. Local inference also requires Ollama. <a className="tag" href="https://www.npmjs.com/package/@appu_chippo/explainit" target="_blank" rel="noreferrer">npm package ↗</a></p>
+          <p className="terminal-foot">Requires Node.js 18+ and Java 17+. Local inference also requires Ollama. Scan works without Ollama. <a className="tag" href="https://www.npmjs.com/package/@appu_chippo/explainit" target="_blank" rel="noreferrer">npm package ↗</a></p>
         </div></div>
     </section>
     <div className="ticker"><div className="wrap"><span>FROM QUESTIONS</span><span className="ticker-line"/><span>TO VERIFIED SOURCE</span><span className="ticker-line"/><span>WITHOUT LEAVING YOUR TERMINAL</span></div></div>

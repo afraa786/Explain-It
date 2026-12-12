@@ -41,7 +41,7 @@ public final class EmbeddingStore {
     public record Snapshot(IndexedProject project, long generation) {
         public Snapshot {
             Objects.requireNonNull(project, "project");
-            if (project.getStatus() != CodeIndexStatus.COMPLETE || generation < 1) {
+            if (project.getStatus() == CodeIndexStatus.FAILED || generation < 1) {
                 throw new IllegalArgumentException("A complete indexed snapshot is required.");
             }
         }

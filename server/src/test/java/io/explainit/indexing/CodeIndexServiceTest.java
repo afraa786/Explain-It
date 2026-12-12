@@ -68,34 +68,77 @@ class CodeIndexServiceTest {
     }
 
     @Test
-    void partialTraversalAcrossInstancesPreservesCompleteSnapshotAndDoesNotDelete() throws Exception {
+    void malformedFileIsSavedAsPartialAndRecoversToComplete() throws Exception {
         Path root = createRoot("persistent-partial");
         createProject(root, "pom.xml", "<project/>", "src/App.java",
             "package example;\nclass App extends Base { void run() {} }\n");
         Files.writeString(root.resolve("src/Keep.java"), "package example; class Keep {}\n");
-        CodeIndexResult complete = new CodeIndexService().index(root);
-        String id = projectAt(complete, ".").getId();
-        Files.delete(root.resolve("src/Keep.java"));
+        String id = projectAt(new CodeIndexService().index(root), ".").getId();
         Files.writeString(root.resolve("src/App.java"), "class Broken {\n");
 
         for (int attempt = 0; attempt < 2; attempt++) {
-            CodeIndexService service = new CodeIndexService();
-            CodeIndexResult partial = service.index(root);
+            CodeIndexResult partial = new CodeIndexService().index(root);
             assertEquals(CodeIndexStatus.PARTIAL, partial.getStatus());
-            assertTrue(partial.getDeletedFiles().isEmpty());
-            assertTrue(partial.getFileChanges().stream()
-                .noneMatch(change -> change.getType() == CodeIndexFileChange.Type.DELETED));
-            assertTrue(service.findSymbol(id, "example.App.run").isPresent());
-            assertTrue(service.findSymbol(id, "example.Keep").isPresent());
-            assertTrue(service.lookupRelationships(id, "Base").stream()
-                .anyMatch(value -> value.getSourceQualifiedName().equals("example.App")));
+            CodeIndexService restored = new CodeIndexService();
+            IndexedProject saved = restored.restoreProject(root).orElseThrow();
+            assertEquals(CodeIndexStatus.PARTIAL, saved.getStatus());
+            assertEquals(1, saved.getSkippedFileCount());
+            assertTrue(restored.findSymbol(id, "example.Keep").isPresent());
         }
         Files.writeString(root.resolve("src/App.java"), "package example; class Recovered {}\n");
+        assertEquals(CodeIndexStatus.COMPLETE, new CodeIndexService().index(root).getStatus());
         CodeIndexService recovered = new CodeIndexService();
-        CodeIndexResult result = recovered.index(root);
-        assertEquals(CodeIndexStatus.COMPLETE, result.getStatus());
-        assertEquals(List.of("src/Keep.java"), result.getDeletedFiles());
-        assertTrue(recovered.findSymbol(id, "example.Keep").isEmpty());
+        assertEquals(CodeIndexStatus.COMPLETE, recovered.restoreProject(root).orElseThrow().getStatus());
+        assertTrue(recovered.findSymbol(id, "example.Recovered").isPresent());
+    }
+
+    @Test
+    void repeatedSymbolsFromTheHeuristicParserDoNotBlockTheSnapshot() throws Exception {
+        Path root = createRoot("repeated-symbols");
+        createProject(root, "pom.xml", "<project/>", "src/App.java",
+            "class App {\n    Object[] p = {\n        compile(\"a\"),\n        compile(\"b\"),\n    };\n"
+                + "    void run() {\n        compile(\"c\");\n        compile(\"d\");\n    }\n"
+                + "    void run() {}\n}\n");
+        CodeIndexResult result = new CodeIndexService().index(root);
+        assertEquals(CodeIndexStatus.COMPLETE, result.getStatus(), result.getIssues().toString());
+        assertTrue(new CodeIndexService().restoreProject(root).isPresent());
+    }
+
+    @Test
+    void crashPartWayThroughKeepsThePreviousSnapshot() throws Exception {
+        Path root = createRoot("persistent-crash");
+        createProject(root, "pom.xml", "<project/>", "src/App.java", "class Old {}\n");
+        String id = projectAt(new CodeIndexService().index(root), ".").getId();
+        Files.writeString(root.resolve("src/App.java"), "class New {}\n");
+        CodeIndexService crashing = new CodeIndexService();
+        crashing.beforeFile = relative -> {
+            if (relative.endsWith("App.java")) throw new OutOfMemoryError("simulated");
+        };
+        assertThrows(OutOfMemoryError.class, () -> crashing.index(root));
+
+        CodeIndexService interrupted = new CodeIndexService();
+        interrupted.beforeFile = relative -> Thread.currentThread().interrupt();
+        interrupted.index(root);
+        Thread.interrupted();
+
+        CodeIndexService restored = new CodeIndexService();
+        assertTrue(restored.restoreProject(root).isPresent());
+        assertTrue(restored.findSymbol(id, "Old").isPresent());
+        assertTrue(restored.findSymbol(id, "New").isEmpty());
+    }
+
+    @Test
+    void truncatedRunNeverReplacesASavedSnapshot() throws Exception {
+        Path root = createRoot("persistent-truncated");
+        createProject(root, "pom.xml", "<project/>", "src/App.java", "class Deep {}\n");
+        String id = projectAt(new CodeIndexService().index(root), ".").getId();
+        CodeIndexResult truncated = new CodeIndexService(new ProjectDiscoveryService(
+            FileTraversalPolicy.builder().maxDepth(0).build())).index(root);
+        assertEquals(CodeIndexStatus.PARTIAL, truncated.getStatus());
+        assertTrue(truncated.getDeletedFiles().isEmpty());
+        CodeIndexService restored = new CodeIndexService();
+        restored.restoreProject(root);
+        assertTrue(restored.findSymbol(id, "Deep").isPresent());
     }
 
     @Test
@@ -574,7 +617,7 @@ class CodeIndexServiceTest {
     }
 
     @Test
-    void partialTraversalPreservesLastCompleteFilesSymbolsAndRelationships() throws Exception {
+    void oversizedFileIsSkippedAndTheRestIsSaved() throws Exception {
         Path root = createRoot("partial-preserve");
         createProject(root, "pom.xml", "<project/>",
             "src/App.java",
@@ -606,17 +649,11 @@ class CodeIndexServiceTest {
         assertEquals(CodeIndexStatus.PARTIAL,
             projectAt(partial, ".").getStatus());
         assertTrue(partial.getDeletedFiles().isEmpty());
-        assertTrue(partial.getFileChanges().stream()
-            .noneMatch(change ->
-                change.getType() == CodeIndexFileChange.Type.DELETED));
-        assertTrue(service.findSymbol(projectId, "example.App.run").isPresent());
-        assertTrue(service.searchFiles(projectId, "App.java").stream()
-            .anyMatch(file -> file.getRelativePath().equals("src/App.java")));
-        assertTrue(service.searchFiles(projectId, "Helper.java").stream()
+        CodeIndexService restored = new CodeIndexService();
+        assertEquals(1, restored.restoreProject(root).orElseThrow().getSkippedFileCount());
+        assertTrue(restored.searchFiles(projectId, "Helper.java").stream()
             .anyMatch(file -> file.getRelativePath().equals("src/Helper.java")));
-        assertTrue(service.lookupRelationships(projectId, "example.App").stream()
-            .anyMatch(relationship ->
-                relationship.getType() == IndexedRelationshipType.EXTENDS));
+        assertTrue(restored.findSymbol(projectId, "example.App.run").isEmpty());
         assertIssue(partial, CodeIndexIssue.Code.MAX_TEXT_FILE_SIZE_EXCEEDED);
     }
 
@@ -935,7 +972,7 @@ class CodeIndexServiceTest {
     }
 
     @Test
-    void javascriptUnbalancedSourceStillPreventsSnapshotPublication() throws Exception {
+    void javascriptUnbalancedSourceIsSavedAsPartial() throws Exception {
         Path root = createRoot("javascript-unbalanced");
         createProject(root, "package.json", "{}", "src/app.js",
             "const pattern = /[\\/{}]/;\n"
@@ -944,7 +981,8 @@ class CodeIndexServiceTest {
         CodeIndexResult result = new CodeIndexService().index(root);
         assertEquals(CodeIndexStatus.PARTIAL, result.getStatus());
         assertIssue(result, CodeIndexIssue.Code.MALFORMED_SOURCE);
-        assertTrue(new CodeIndexService().restoreProject(root).isEmpty());
+        assertEquals(CodeIndexStatus.PARTIAL,
+            new CodeIndexService().restoreProject(root).orElseThrow().getStatus());
     }
 
     @Test
@@ -1123,7 +1161,7 @@ class CodeIndexServiceTest {
     }
 
     @Test
-    void invalidUtf8SourceIsPartialAndDoesNotReplaceCompleteSnapshot() throws Exception {
+    void invalidUtf8SourceIsSkippedInASavedPartialSnapshot() throws Exception {
         Path root = createRoot("unreadable-source");
         createProject(root, "pom.xml", "<project/>", "src/App.java", "class App {}\n");
         CodeIndexResult complete = new CodeIndexService().index(root);
@@ -1134,8 +1172,8 @@ class CodeIndexServiceTest {
         assertEquals(CodeIndexStatus.PARTIAL, partial.getStatus());
         assertIssue(partial, CodeIndexIssue.Code.FILE_UNREADABLE);
         CodeIndexService restored = new CodeIndexService();
-        assertTrue(restored.restoreProject(root).isPresent());
-        assertTrue(restored.findSymbol(id, "App").isPresent());
+        assertEquals(CodeIndexStatus.PARTIAL, restored.restoreProject(root).orElseThrow().getStatus());
+        assertTrue(restored.findSymbol(id, "App").isEmpty());
     }
 
     @Test

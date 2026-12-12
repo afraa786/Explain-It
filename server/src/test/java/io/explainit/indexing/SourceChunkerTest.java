@@ -63,7 +63,7 @@ class SourceChunkerTest {
     }
 
     @Test
-    void refusesToChunkAPartialIndexContainingBinarySource() throws Exception {
+    void chunksOnlyTheReadableFilesOfAPartialIndex() throws Exception {
         Files.writeString(root.resolve("pom.xml"), "<project/>");
         Files.writeString(root.resolve("Valid.java"), "class Valid {}\n");
         Files.write(root.resolve("Binary.java"), new byte[] {0, 1, 2, 3});
@@ -71,6 +71,8 @@ class SourceChunkerTest {
         assertEquals(CodeIndexStatus.PARTIAL, result.getStatus());
         IndexedProject project = result.getProjects().stream()
             .filter(value -> !value.getFiles().isEmpty()).findFirst().orElseThrow();
-        assertThrows(java.io.IOException.class, () -> new SourceChunker().chunk(root.toRealPath(), project));
+        var chunks = new SourceChunker().chunk(root.toRealPath(), project);
+        assertEquals(1, chunks.size());
+        assertEquals("File: Valid.java\n", chunks.get(0).text().substring(0, "File: Valid.java\n".length()));
     }
 }

@@ -80,6 +80,15 @@ public final class IndexedProject {
         return relationships;
     }
 
+    /** Files left out of, or only partly in, this snapshot. */
+    public long getSkippedFileCount() {
+        return issues.stream()
+            .filter(issue -> issue.getCode() == CodeIndexIssue.Code.MALFORMED_SOURCE
+                || issue.getCode() == CodeIndexIssue.Code.FILE_UNREADABLE
+                || issue.getCode() == CodeIndexIssue.Code.MAX_TEXT_FILE_SIZE_EXCEEDED)
+            .map(CodeIndexIssue::getRelativePath).distinct().count();
+    }
+
     public List<CodeIndexIssue> getIssues() {
         return issues;
     }

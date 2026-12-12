@@ -78,9 +78,9 @@ final class InteractiveRepl {
     static InteractiveRepl create(Reader input, PrintWriter out, PrintWriter err) {
         CodeIndexService index = new CodeIndexService();
         HybridEvidenceRetriever retriever = HybridEvidenceRetriever.create(index);
-        QuestionAnswerer answerer = new io.explainit.qa.ProjectFactsAnswerer(new GroundedAnswerService(
+        QuestionAnswerer answerer = new FileAnswers(new io.explainit.qa.ProjectFactsAnswerer(new GroundedAnswerService(
             retriever, InferenceProviders.chat(),
-            () -> LocalInferenceConfiguration.fromEnvironment().model()));
+            () -> LocalInferenceConfiguration.fromEnvironment().model())));
         return new InteractiveRepl(input, out, err, Path.of("."), index,
             new ProjectDiscoveryService(), answerer, new DoctorCommand(), true,
             EmbeddingGenerationService::create, () -> retriever.status(Path.of(".")));
@@ -224,6 +224,7 @@ final class InteractiveRepl {
             return true;
         }
         history.clear();
+        if (answerer instanceof FileAnswers files) files.refresh();
         out.println("Conversation context cleared for index refresh.");
         CommandLine command = new CommandLine(new IndexCommand(index, semanticIndexer));
         command.setOut(out);

@@ -29,7 +29,7 @@ final class ProjectInventory {
     record Inventory(String root, List<Project> projects, Map<String, Integer> languages,
                      Map<String, Map<String, List<Use>>> technologies) { }
 
-    private static final Map<String, String> LANGUAGES = Map.ofEntries(
+    static final Map<String, String> LANGUAGES = Map.ofEntries(
         Map.entry("java", "Java"), Map.entry("kt", "Kotlin"), Map.entry("js", "JavaScript"),
         Map.entry("jsx", "JavaScript"), Map.entry("mjs", "JavaScript"), Map.entry("cjs", "JavaScript"),
         Map.entry("ts", "TypeScript"), Map.entry("tsx", "TypeScript"), Map.entry("py", "Python"),

@@ -71,5 +71,37 @@ function run(args, options = {}) {
   return result.status === null ? 1 : result.status;
 }
 
-if (require.main === module) process.exitCode = run(process.argv.slice(2));
-module.exports = { run };
+/** The menu needs a person at a terminal; pipes, redirects and CI keep the plain behavior. */
+function wantsMenu(args, input, output, env) {
+  return args.length === 0 && Boolean(input.isTTY && output.isTTY) && !env.CI;
+}
+
+async function main(args, options = {}) {
+  const input = options.input || process.stdin;
+  const output = options.output || process.stdout;
+  const env = options.env || process.env;
+  const execute = options.execute || run;
+  // "repl" keeps the single-project mode reachable now that plain "explainit" shows the menu.
+  if (args.length === 1 && args[0] === 'repl') return execute([]);
+  if (!wantsMenu(args, input, output, env)) return execute(args);
+  const menu = options.menu || require('./menu');
+  const code = await menu.runMenu({
+    choose: (items) => menu.select(items, input, output),
+    prompt: (question) => menu.ask(question, input, output),
+    print: (line) => output.write(`${line}\n`),
+    execute: (command) => {
+      // Ctrl+C stops the running command, not the menu.
+      const ignore = () => {};
+      process.on('SIGINT', ignore);
+      try { return execute(command); } finally { setImmediate(() => process.removeListener('SIGINT', ignore)); }
+    }
+  });
+  // An open stdin handle would keep Node running after Quit.
+  if (input.destroy) input.destroy();
+  return code;
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code; });
+}
+module.exports = { main, run, wantsMenu };
