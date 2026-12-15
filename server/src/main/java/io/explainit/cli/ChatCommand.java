@@ -59,6 +59,7 @@ public final class ChatCommand implements Callable<Integer> {
     private QuestionUnderstanding.Embedder embedder;
     private QuestionUnderstanding.Chooser chooser;
     private java.util.function.BiConsumer<Path, FileAnswers> briefing = (root, files) -> { };
+    private CodeExplainer explainer;
     private Conversation conversation;
     private QuestionUnderstanding understanding;
 
@@ -84,6 +85,15 @@ public final class ChatCommand implements Callable<Integer> {
         if ("local".equalsIgnoreCase(System.getenv().getOrDefault("EXPLAINIT_AI_PROVIDER", "local"))) {
             this.embedder = new OllamaIntent.Vectors();
             this.chooser = new OllamaIntent.Chooser(() -> preflight.get() == null);
+            this.explainer = new CodeExplainer(new OllamaIntent.CodeVectors(), (system, user) -> {
+                OllamaClient.deadline(Instant.now().plus(timeout(System.getenv("EXPLAINIT_CHAT_TIMEOUT"))));
+                try {
+                    return new OllamaClient().explain(LocalInferenceConfiguration.fromEnvironment().model(),
+                        system, user);
+                } finally {
+                    OllamaClient.deadline(null);
+                }
+            });
             this.briefing = (root, files) -> OllamaIntent.brief(root, files, preflight.get() == null,
                 timeout(System.getenv("EXPLAINIT_CHAT_TIMEOUT")));
         }
@@ -120,11 +130,12 @@ public final class ChatCommand implements Callable<Integer> {
         Thread thread = new Thread(() -> {
             try {
                 if (ready != null) ready.prepare();
+                if (files != null && explainer != null) explainer.prepare(root, files.map(root));
                 if (files != null) briefing.accept(root, files);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-            } catch (RuntimeException | LinkageError e) {
-                // Both are optional; rules and keywords still understand the question.
+            } catch (IOException | RuntimeException | LinkageError e) {
+                // All of it is optional; rules and keywords still understand the question.
             }
         }, "chat-prepare");
         thread.setDaemon(true);
@@ -219,6 +230,12 @@ public final class ChatCommand implements Callable<Integer> {
         understanding = files == null ? null : new QuestionUnderstanding(embedder, chooser);
         conversation = files == null ? null : new Conversation(files, understanding);
         out.println("Ask about your projects. Type /help for commands, /exit to leave.");
+        if (conversation != null) {
+            conversation.explainWith(explainer, () -> preflight.get() == null, () -> {
+                out.println("(reading the code and asking the local model)");
+                out.flush();
+            });
+        }
         startup.accept(out, files);
         try {
             while (true) {

@@ -38,10 +38,52 @@ final class Conversation {
     private int unclear;
     private String previous;
     private int repeats;
+    /** Null without a local model: every answer then comes from names and manifests. */
+    private CodeExplainer explainer;
+    private java.util.function.BooleanSupplier modelReady = () -> false;
+    private Runnable reading = () -> { };
+    private String codeQuestion;
 
     Conversation(FileAnswers files, QuestionUnderstanding understanding) {
         this.files = files;
         this.understanding = understanding;
+    }
+
+    /** Questions about behaviour go to the local model, with the code, whenever it is ready. */
+    void explainWith(CodeExplainer explainer, java.util.function.BooleanSupplier ready, Runnable reading) {
+        this.explainer = explainer;
+        this.modelReady = ready;
+        this.reading = reading;
+    }
+
+    /** The model's answer from the code, or null when this is not for the model or it gave none. */
+    private String explained(Path root, ProjectMap map, String question, Result result)
+        throws IOException, InterruptedException {
+        if (explainer == null) return null;
+        boolean follows = result.intent() == Intent.FOLLOW_UP;
+        String asked = question;
+        if (follows) {
+            // "why?" or "and if it fails?" carries on from the code just explained; a number opens it.
+            if (codeQuestion == null || question.matches("\\s*\\d+\\s*")
+                || !question.toLowerCase(Locale.ROOT).matches(".*\\b(why|how|what happens|when)\\b.*")) return null;
+            asked = codeQuestion + " " + question;
+        } else {
+            Target target = result.target();
+            boolean named = result.intent() == Intent.EXPLAIN_FILE_OR_SYMBOL && target != null
+                && (target.kind() == Kind.FILE || target.kind() == Kind.CLASS || target.kind() == Kind.FUNCTION);
+            // A how or why question is about the code, whatever words about technology it uses.
+            if (!named && !CodeExplainer.explains(question)) return null;
+        }
+        if (map.sources().isEmpty() || !modelReady.getAsBoolean()) return null;
+        reading.run();
+        try {
+            String text = explainer.answer(root, map, asked.substring(0, Math.min(1000, asked.length())),
+                result.target() == null ? null : result.target().path());
+            if (text != null && !follows) codeQuestion = question;
+            return text;
+        } catch (io.explainit.inference.InferenceException e) {
+            return null;
+        }
     }
 
     /** What the last question was taken to mean, for /explain-intent. */
@@ -70,6 +112,7 @@ final class Conversation {
         topic = null;
         subject = null;
         sources = List.of();
+        codeQuestion = null;
     }
 
     private List<Target> targets(Path root, ProjectMap map) throws IOException {
@@ -96,6 +139,13 @@ final class Conversation {
         ProjectMap map = files.map(root);
         Result result = understanding.understand(question, targets(root, map));
         last = result;
+        String explained = explained(root, map, question, result);
+        if (explained != null) {
+            if (result.intent() != Intent.FOLLOW_UP) remember(result.intent(), result.target(), explained);
+            else sources = cited(explained);
+            previous = explained;
+            return new Reply(explained, false);
+        }
         if (result.intent() == Intent.FOLLOW_UP) return followUp(root, map, question, result);
         String text = handle(root, map, question, result.intent(), result.target(), result.words());
         if (text == null) text = unknown(root, map, question);
@@ -127,6 +177,7 @@ final class Conversation {
 
     private static List<Cited> cited(String text) {
         int at = text.indexOf(AnswerLayout.SOURCES);
+        if (at < 0) at = text.indexOf(CodeExplainer.HEADER);
         if (at < 0) return List.of();
         List<Cited> found = new ArrayList<>();
         text.substring(at).lines().forEach(line -> {

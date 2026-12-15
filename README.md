@@ -108,8 +108,8 @@ Scan, index and chat ask for a folder; an empty answer means the current one.
 
 ## Chat
 
-Chat reads the files themselves. It needs no index and no model, and it writes
-nothing into your project. Try:
+Chat reads the files themselves. It needs no index, it works without a model,
+and it writes nothing into your project. Try:
 
 - `what is the main logic written`, `what is the architecture used`
 - `how do I run this`, `what languages are used`, `what are the entry points`
@@ -136,6 +136,18 @@ Sources (read from project files, no model):
   [4] src/server.js:1
 ```
 
+### How and why questions
+
+With Ollama and the chat model installed, a question about behaviour (`how does
+login work`, `why is the cache cleared`, `what happens when a scan times out`,
+`explain UserService`) is answered by the local model. Chat picks the functions
+that look most relevant and gives the model their code. The answer ends with the
+places it read, and `/open 1` shows one.
+
+**These answers are not verified** and some are wrong: check them against the
+listed code. `ask` is the checked alternative. Without a model, or if it fails,
+chat answers from names and manifests as before.
+
 For folders with several parts, `how do I run this` shows the install command
 and one run command for each; `/verbose` shows them all.
 
@@ -156,9 +168,11 @@ than `llama3.1:8b`.
 ## Honest limits
 
 - Source parsing is heuristic, not a compiler. There is no resolved call graph.
-- Chat answers come from project structure: README and manifest text, file,
-  class and function names, and references between files. They cite `file:line`.
-  They do not explain what the code inside a function does.
+- Without a model, chat answers come from project structure: README and manifest
+  text, file, class and function names, and references between files. They cite
+  `file:line` and do not explain what the code inside a function does.
+- With a model, how and why answers are its own reading of the code it was
+  given. Nothing checks them, and it can read the wrong functions.
 - Roles such as "Services" or "UI" are inferred from folder and file names.
 - Model text is optional and labelled not verified. It is dropped when it names
   something the facts do not, or only repeats them.

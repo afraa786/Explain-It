@@ -32,6 +32,41 @@ final class OllamaIntent {
     private OllamaIntent() { }
 
     /** Vectors from the embedding model; the example vectors are kept on disk per model. */
+    /** Vectors for whole functions and for the question asked about them. */
+    static final class CodeVectors implements CodeExplainer.Vectors {
+        @Override
+        public List<float[]> embed(List<String> texts, boolean question) throws InterruptedException {
+            try {
+                LocalEmbedding model = new OllamaEmbeddingClient(EmbeddingConfiguration.fromEnvironment(), OLLAMA,
+                    CONNECT, Duration.ofSeconds(90));
+                List<float[]> vectors = new ArrayList<>();
+                List<String> batch = new ArrayList<>();
+                int bytes = 0;
+                for (String text : texts) {
+                    int size = text.getBytes(java.nio.charset.StandardCharsets.UTF_8).length + 32;
+                    if (!batch.isEmpty() && (batch.size() == OllamaEmbeddingClient.MAX_BATCH
+                        || bytes + size > OllamaEmbeddingClient.MAX_BATCH_BYTES)) {
+                        embed(model, batch, question, vectors);
+                        batch.clear();
+                        bytes = 0;
+                    }
+                    batch.add(text);
+                    bytes += size;
+                }
+                if (!batch.isEmpty()) embed(model, batch, question, vectors);
+                return vectors;
+            } catch (InferenceException | IllegalArgumentException e) {
+                return null;
+            }
+        }
+
+        private static void embed(LocalEmbedding model, List<String> batch, boolean question, List<float[]> into)
+            throws InferenceException, InterruptedException {
+            into.addAll(Vectors.convert(model.embed(question ? LocalEmbedding.Purpose.QUERY
+                : LocalEmbedding.Purpose.DOCUMENT, batch).vectors()));
+        }
+    }
+
     static final class Vectors implements QuestionUnderstanding.Embedder {
         private final EmbeddingConfiguration configuration = EmbeddingConfiguration.fromEnvironment();
 

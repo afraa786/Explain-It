@@ -21,6 +21,7 @@ public final class OllamaClient implements LocalInference {
     private static final URI DEFAULT_ENDPOINT = URI.create("http://127.0.0.1:11434");
     private static final int CONTEXT_TOKENS = 4096;
     private static final int RESPONSE_TOKENS = 350;
+    private static final int MAX_EXPLAIN_UTF8_BYTES = 10_000;
     private static final String KEEP_ALIVE = "30m";
     private static final ThreadLocal<java.time.Instant> DEADLINE = new ThreadLocal<>();
     private final URI endpoint;
@@ -65,6 +66,52 @@ public final class OllamaClient implements LocalInference {
         this.completionTimeout = positive(completionTimeout);
         this.client = HttpClient.newBuilder().connectTimeout(positive(connectTimeout))
             .proxy(ProxySelector.of(null)).followRedirects(HttpClient.Redirect.NEVER).build();
+    }
+
+    /**
+     * Plain text from the local model, for material larger than the checked answers use. A reply cut
+     * off at the response budget is kept up to its last full sentence.
+     */
+    public String explain(String model, String system, String user)
+        throws InferenceException, InterruptedException {
+        LocalInference.validateModelName(model);
+        if (system.getBytes(StandardCharsets.UTF_8).length + user.getBytes(StandardCharsets.UTF_8).length
+            > MAX_EXPLAIN_UTF8_BYTES) {
+            throw new InferenceException(InferenceException.Reason.CONTEXT_LIMIT,
+                "The code to explain exceeds the local context budget.");
+        }
+        List<Model> matches = listModels().stream()
+            .filter(value -> canonicalName(value.name()).equals(canonicalName(model))).toList();
+        if (matches.isEmpty()) {
+            throw new InferenceException(InferenceException.Reason.MODEL_NOT_FOUND,
+                "The configured model is not downloaded locally.");
+        }
+        if (matches.stream().anyMatch(value -> !value.local())) {
+            throw new InferenceException(InferenceException.Reason.MODEL_NOT_LOCAL,
+                "The configured model cannot be verified as a local GGUF model.");
+        }
+        // The same context size as every other call, so that the model is not reloaded.
+        String body = mapper.writeValueAsString(Map.of("model", model, "stream", false, "keep_alive", KEEP_ALIVE,
+            "messages", List.of(Map.of("role", "system", "content", system), Map.of("role", "user", "content", user)),
+            "options", Map.of("num_ctx", CONTEXT_TOKENS, "num_predict", RESPONSE_TOKENS, "temperature", 0)));
+        Duration timeout = completionTimeout;
+        if (DEADLINE.get() != null) {
+            timeout = Duration.between(java.time.Instant.now(), DEADLINE.get());
+            if (timeout.isNegative() || timeout.isZero()) {
+                throw new InferenceException(InferenceException.Reason.TIMEOUT, "The model timed out.");
+            }
+        }
+        JsonNode response = parse(send(HttpRequest.newBuilder(endpoint.resolve("/api/chat")).timeout(timeout)
+            .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build()));
+        JsonNode content = response.path("message").path("content");
+        if (!response.path("model").isString() || !matchesModel(model, response.path("model").stringValue())
+            || !content.isString()) throw malformed();
+        String text = content.stringValue().strip();
+        if ("length".equals(response.path("done_reason").asString(""))) {
+            int end = Math.max(text.lastIndexOf(". "), text.lastIndexOf(".\n"));
+            if (end > 0) text = text.substring(0, end + 1);
+        }
+        return text;
     }
 
     @Override
