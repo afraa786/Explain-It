@@ -49,6 +49,52 @@ class OllamaClientTest {
     }
 
     @Test
+    void explainSendsPlainTextWithoutAJsonFormatAndKeepsTheContextSize() throws Exception {
+        startServer();
+        server.createContext("/api/tags", exchange -> respond(exchange, 200, localModel));
+        AtomicReference<String> request = new AtomicReference<>();
+        server.createContext("/api/chat", exchange -> {
+            request.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, 200, "{\"model\":\"small:latest\",\"message\":{\"role\":\"assistant\","
+                + "\"content\":\"  It retries three times.  \"},\"done\":true}");
+        });
+        assertEquals("It retries three times.", client(Duration.ofSeconds(2))
+            .explain("small", "Explain code.", "void run() { }\n\nQuestion: what runs?"));
+        assertTrue(request.get().contains("\"role\":\"system\""), request.get());
+        assertTrue(request.get().contains("Question: what runs?"), request.get());
+        assertFalse(request.get().contains("\"format\""), request.get());
+        // The same context size as every other call, so that the model is not reloaded.
+        assertTrue(request.get().contains("\"num_ctx\":4096"), request.get());
+        assertTrue(request.get().contains("\"temperature\":0"), request.get());
+    }
+
+    @Test
+    void explainKeepsAReplyCutOffAtTheResponseBudgetUpToItsLastSentence() throws Exception {
+        startServer();
+        server.createContext("/api/tags", exchange -> respond(exchange, 200, localModel));
+        server.createContext("/api/chat", exchange -> respond(exchange, 200,
+            "{\"model\":\"small:latest\",\"message\":{\"role\":\"assistant\","
+                + "\"content\":\"It starts here. Then it goes on and on and\"},\"done\":true,"
+                + "\"done_reason\":\"length\"}"));
+        assertEquals("It starts here.", client(Duration.ofSeconds(2)).explain("small", "s", "u"));
+    }
+
+    @Test
+    void explainRefusesTooMuchCodeAndUnusableModelsBeforeSending() throws Exception {
+        startServer();
+        server.createContext("/api/tags", exchange -> respond(exchange, 200, localModel));
+        AtomicInteger chats = new AtomicInteger();
+        server.createContext("/api/chat", exchange -> { chats.incrementAndGet(); respond(exchange, 200, "{}"); });
+        OllamaClient client = client(Duration.ofSeconds(2));
+        assertEquals(InferenceException.Reason.CONTEXT_LIMIT, assertThrows(InferenceException.class,
+            () -> client.explain("small", "s", "x".repeat(10_001))).reason());
+        assertEquals(InferenceException.Reason.MODEL_NOT_FOUND, assertThrows(InferenceException.class,
+            () -> client.explain("missing", "s", "u")).reason());
+        assertThrows(IllegalArgumentException.class, () -> client.explain("model:cloud", "s", "u"));
+        assertEquals(0, chats.get());
+    }
+
+    @Test
     void jsonRetryUsesRequestedTemperature() throws Exception {
         startServer();
         server.createContext("/api/tags", exchange -> respond(exchange, 200, localModel));

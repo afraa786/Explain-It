@@ -115,6 +115,169 @@ class CodeExplainerTest {
     }
 
     @Test
+    void readsTheNextBestFunctionsOnceWhenTheFirstOnesDoNotAnswer() throws Exception {
+        Path source = temp.resolve("big/src/Retry.java");
+        Files.createDirectories(source.getParent());
+        StringBuilder code = new StringBuilder("class Retry {\n");
+        for (int i = 1; i <= 10; i++) {
+            code.append("    void step").append(i).append("() {\n");
+            // Filler that keeps each function large, so that not all of them fit in one prompt.
+            for (int line = 0; line < 22; line++) {
+                code.append("        total += retry").append(i).append(" * ").append(line).append("; // retry delay\n");
+            }
+            code.append("    }\n");
+        }
+        Files.writeString(source, code.append("}\n").toString());
+        Path root = temp.resolve("big");
+        List<String> prompts = new ArrayList<>();
+        CodeExplainer explainer = new CodeExplainer(null, (system, user) -> {
+            prompts.add(user);
+            return prompts.size() == 1 ? "The code I found does not show that." : "It waits between attempts.";
+        });
+        String text = explainer.answer(root, ProjectMap.load(root), "how does retry delay work", null);
+        assertEquals(2, prompts.size());
+        assertTrue(text.startsWith("It waits between attempts."), text);
+        java.util.Set<String> first = new java.util.HashSet<>(prompts.get(0).lines()
+            .filter(line -> line.startsWith("// src/")).toList());
+        assertTrue(prompts.get(1).lines().filter(line -> line.startsWith("// src/")).noneMatch(first::contains),
+            "the retry must read different functions");
+    }
+
+    @Test
+    void keepsTheFirstAnswerWhenTheRetryAlsoDoesNotAnswer() throws Exception {
+        CodeExplainer explainer = new CodeExplainer(null, (system, user) -> "The code I found does not show that.");
+        Path root = temp.resolve("project");
+        String text = explainer.answer(root, ProjectMap.load(root), "how does delivery retry a failed message", null);
+        assertTrue(text.startsWith("The code I found does not show that."), text);
+        assertTrue(text.contains(CodeExplainer.HEADER));
+    }
+
+    @Test
+    void namesThatAreNotInTheCodeAreFlagged() throws Exception {
+        CodeExplainer explainer = new CodeExplainer(null, (system, user) ->
+            "It calls send, then runs retryForever() and checks MAX_DELAY. The deliver method is involved.");
+        Path root = temp.resolve("project");
+        String text = explainer.answer(root, ProjectMap.load(root), "how does delivery retry a failed message", null);
+        assertTrue(text.contains("Not found anywhere in this project, so likely made up: retryForever, MAX_DELAY"), text);
+        assertFalse(text.contains("made up: send") || text.contains(", deliver"), text);
+    }
+
+    @Test
+    void aConstantThatIsInTheCodeIsNotFlagged() {
+        List<CodeExplainer.Unit> read = List.of(new CodeExplainer.Unit("auth.js", "auth", 1,
+            "if (key !== process.env.API_KEY) { return deny(); }\n"));
+        assertEquals(List.of(), CodeExplainer.unseen("It compares the key with API_KEY and calls deny().", read,
+            "how is the key checked"));
+        assertEquals(List.of("SECRET_KEY"), CodeExplainer.unseen("It reads SECRET_KEY.", read, "how is the key checked"));
+    }
+
+    @Test
+    void anAnswerUsingOnlyNamesFromTheCodeIsNotFlagged() throws Exception {
+        CodeExplainer explainer = new CodeExplainer(null, (system, user) -> "It loops over the attempt counter.");
+        Path root = temp.resolve("project");
+        assertFalse(explainer.answer(root, ProjectMap.load(root), "how does delivery retry a failed message", null)
+            .contains("Not found anywhere"));
+    }
+
+    @Test
+    void javaScriptAndPythonAreSplitIntoTheirFunctions() throws Exception {
+        Path root = temp.resolve("mixed");
+        Files.createDirectories(root.resolve("web"));
+        Files.writeString(root.resolve("web/price.js"), """
+            const RATE = 0.9;
+
+            function applyDiscount(total) {
+              if (total >= 100) {
+                return Math.round(total * RATE * 100) / 100;
+              }
+              return total;
+            }
+
+            const label = (order) => {
+              return `order ${order.id}`;
+            };
+            """);
+        Files.writeString(root.resolve("tasks.py"), """
+            LIMIT = 3
+
+
+            def add_task(items, title):
+                items.append(title)
+                return len(items)
+
+
+            def complete(items, index):
+                if index >= len(items):
+                    raise KeyError(index)
+                return items.pop(index)
+            """);
+        List<CodeExplainer.Unit> units = CodeExplainer.units(root, ProjectMap.load(root));
+        assertTrue(units.stream().anyMatch(unit -> unit.name().equals("applyDiscount")
+            && unit.text().contains("total >= 100") && !unit.text().contains("order.id")), units.toString());
+        assertTrue(units.stream().anyMatch(unit -> unit.name().equals("label")
+            && unit.text().contains("order.id")), units.toString());
+        assertTrue(units.stream().anyMatch(unit -> unit.name().equals("add_task")
+            && unit.text().contains("items.append") && !unit.text().contains("KeyError")), units.toString());
+        assertTrue(units.stream().anyMatch(unit -> unit.name().equals("complete")
+            && unit.text().contains("raise KeyError")), units.toString());
+        assertTrue(units.stream().anyMatch(unit -> unit.name().equals("fields")
+            && unit.text().contains("RATE = 0.9")), units.toString());
+    }
+
+    @Test
+    void goAndReceiverMethodsAreNamedAfterTheFunction() throws Exception {
+        Path root = temp.resolve("golang");
+        Files.createDirectories(root);
+        Files.writeString(root.resolve("main.go"), """
+            package main
+
+            func (s *Server) Handle(w Writer) {
+                w.Write("ok")
+            }
+
+            func plain(n int) int {
+                return n + 1
+            }
+            """);
+        List<String> names = CodeExplainer.units(root, ProjectMap.load(root)).stream()
+            .map(CodeExplainer.Unit::name).toList();
+        assertTrue(names.contains("Handle") && names.contains("plain"), names.toString());
+    }
+
+    @Test
+    void rankingStillWorksWhenEmbeddingsAreUnavailable() throws Exception {
+        CodeExplainer explainer = new CodeExplainer((texts, question) -> null, (system, user) -> {
+            sent.add(user);
+            return "It retries.";
+        });
+        Path root = temp.resolve("project");
+        assertNotNull(explainer.answer(root, ProjectMap.load(root), "how does delivery retry a failed message", null));
+        assertTrue(sent.get(0).contains("attempt < 3"), sent.get(0));
+    }
+
+    @Test
+    void aMissingModelOrANumberLeavesTheAnswerToTheFiles() throws Exception {
+        CodeExplainer explainer = new CodeExplainer(null, (system, user) -> {
+            sent.add(user);
+            return "Model text.";
+        });
+        FileAnswers files = new FileAnswers((directory, question) -> fail("no model service in chat"));
+        Conversation conversation = new Conversation(files, new QuestionUnderstanding(null, null));
+        conversation.explainWith(explainer, () -> false, () -> sent.add("reading"));
+        Path root = temp.resolve("project");
+        assertFalse(conversation.answer(root, "how does deliver retry").text().contains(CodeExplainer.HEADER));
+        assertTrue(sent.isEmpty(), "the model must not be asked when it is not ready: " + sent);
+
+        Conversation ready = new Conversation(files, new QuestionUnderstanding(null, null));
+        ready.explainWith(explainer, () -> true, () -> { });
+        assertTrue(ready.answer(root, "how does deliver retry").text().contains(CodeExplainer.HEADER));
+        sent.clear();
+        assertFalse(ready.answer(root, "2").text().contains("Model text."));
+        assertFalse(ready.answer(root, "how do i run this").text().contains("Model text."));
+        assertTrue(sent.isEmpty(), sent.toString());
+    }
+
+    @Test
     void usesEmbeddingsWhenNoWordMatches() throws Exception {
         CodeExplainer explainer = new CodeExplainer((texts, question) -> texts.stream()
             .map(value -> value.contains("Hello") || question ? new float[] {1, 0} : new float[] {0, 1}).toList(),
