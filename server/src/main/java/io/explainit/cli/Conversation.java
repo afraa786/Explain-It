@@ -178,6 +178,7 @@ final class Conversation {
     private static List<Cited> cited(String text) {
         int at = text.indexOf(AnswerLayout.SOURCES);
         if (at < 0) at = text.indexOf(CodeExplainer.HEADER);
+        if (at < 0) at = text.indexOf(CodeExplainer.NEAREST);
         if (at < 0) return List.of();
         List<Cited> found = new ArrayList<>();
         text.substring(at).lines().forEach(line -> {

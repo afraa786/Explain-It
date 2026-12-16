@@ -64,7 +64,9 @@ class CodeExplainerTest {
         assertTrue(sent.get(0).contains("return !message.isEmpty();"), "callee missing: " + sent.get(0));
         assertTrue(text.startsWith("It tries send three times."), text);
         assertTrue(text.contains(CodeExplainer.HEADER), text);
-        assertTrue(text.contains("[1] src/Mailer.java:2"), text);
+        // Only the function the answer names is listed, not everything that was read.
+        assertTrue(text.contains("[1] src/Mailer.java:10"), text);
+        assertFalse(text.contains("[2]"), text);
     }
 
     @Test
@@ -135,12 +137,53 @@ class CodeExplainerTest {
             return prompts.size() == 1 ? "The code I found does not show that." : "It waits between attempts.";
         });
         String text = explainer.answer(root, ProjectMap.load(root), "how does retry delay work", null);
-        assertEquals(2, prompts.size());
+        // Refusal, then the model is asked to choose (it names nothing), then the next best are read.
+        assertEquals(3, prompts.size());
         assertTrue(text.startsWith("It waits between attempts."), text);
         java.util.Set<String> first = new java.util.HashSet<>(prompts.get(0).lines()
             .filter(line -> line.startsWith("// src/")).toList());
-        assertTrue(prompts.get(1).lines().filter(line -> line.startsWith("// src/")).noneMatch(first::contains),
+        assertTrue(prompts.get(2).lines().filter(line -> line.startsWith("// src/")).noneMatch(first::contains),
             "the retry must read different functions");
+    }
+
+    @Test
+    void whenTheFirstFunctionsFailTheModelChoosesWhatToReadNext() throws Exception {
+        Path source = temp.resolve("many/src/Pipeline.java");
+        Files.createDirectories(source.getParent());
+        StringBuilder code = new StringBuilder("class Pipeline {\n");
+        for (int i = 1; i <= 16; i++) {
+            code.append("    // Stage ").append(i).append(" of the pipeline run\n");
+            code.append("    void stage").append(i).append("() {\n");
+            for (int line = 0; line < 22; line++) code.append("        pipeline += ").append(i * 100 + line).append(";\n");
+            code.append("    }\n");
+        }
+        Files.writeString(source, code.append("}\n").toString());
+        Path root = temp.resolve("many");
+        List<String> prompts = new ArrayList<>();
+        CodeExplainer explainer = new CodeExplainer(null, (system, user) -> {
+            prompts.add(user);
+            if (prompts.size() == 1) return "The code I found does not show that.";
+            if (prompts.size() == 2) return "I would read [2, 5].";
+            return "Stage two and five do the work.";
+        });
+        String text = explainer.answer(root, ProjectMap.load(root), "how does the pipeline run", null);
+        assertEquals(3, prompts.size());
+        assertTrue(prompts.get(1).contains("src/Pipeline.java stage") && prompts.get(1).contains("Stage "), prompts.get(1));
+        assertTrue(prompts.get(2).lines().filter(line -> line.startsWith("// src/")).count() == 2, prompts.get(2));
+        assertTrue(text.startsWith("Stage two and five do the work."), text);
+    }
+
+    @Test
+    void anUnusableChoiceFallsBackToTheNextBestFunctions() throws Exception {
+        List<String> prompts = new ArrayList<>();
+        CodeExplainer explainer = new CodeExplainer(null, (system, user) -> {
+            prompts.add(user);
+            if (prompts.size() == 1) return "The code I found does not show that.";
+            return prompts.size() == 2 ? "no idea" : "It answers.";
+        });
+        Path root = temp.resolve("project");
+        String text = explainer.answer(root, ProjectMap.load(root), "how does delivery retry a failed message", null);
+        assertTrue(text.startsWith("I could not find") || text.startsWith("It answers."), text);
     }
 
     @Test
@@ -148,8 +191,9 @@ class CodeExplainerTest {
         CodeExplainer explainer = new CodeExplainer(null, (system, user) -> "The code I found does not show that.");
         Path root = temp.resolve("project");
         String text = explainer.answer(root, ProjectMap.load(root), "how does delivery retry a failed message", null);
-        assertTrue(text.startsWith("The code I found does not show that."), text);
-        assertTrue(text.contains(CodeExplainer.HEADER));
+        assertTrue(text.startsWith("I could not find that in the code I searched."), text);
+        assertTrue(text.contains(CodeExplainer.NEAREST) && text.contains("[1] src/Mailer.java:"), text);
+        assertFalse(text.contains("not verified"), text);
     }
 
     @Test
@@ -275,6 +319,20 @@ class CodeExplainerTest {
         assertFalse(ready.answer(root, "2").text().contains("Model text."));
         assertFalse(ready.answer(root, "how do i run this").text().contains("Model text."));
         assertTrue(sent.isEmpty(), sent.toString());
+    }
+
+    @Test
+    void answersAreTidiedIntoPlainShortParagraphs() {
+        String messy = "**Answer:** The `load` function reads it.\n\n```java\nint a = 1;\n```\n\n## More\nIt ends.";
+        String tidy = CodeExplainer.tidy(messy);
+        assertFalse(tidy.contains("`") || tidy.contains("**") || tidy.contains("##"), tidy);
+        assertTrue(tidy.contains("\n    int a = 1;"), tidy);
+        assertFalse(tidy.lines().anyMatch(line -> line.strip().equals("java")), tidy);
+
+        String sentence = "It does one thing here. ";
+        String shortened = CodeExplainer.tidy(sentence.repeat(200));
+        assertTrue(shortened.length() <= 1100, "" + shortened.length());
+        assertTrue(shortened.endsWith("here."), shortened);
     }
 
     @Test

@@ -144,6 +144,11 @@ login work`, `why is the cache cleared`, `what happens when a scan times out`,
 that look most relevant and gives the model their code. The answer ends with the
 places it read, and `/open 1` shows one.
 
+If the first functions do not hold the answer, the model is shown a list of other
+candidates and chooses what to read next. If it still finds nothing, chat says so
+and lists the closest code instead of guessing. A name in the answer that exists
+nowhere in the project is called out as likely made up.
+
 **These answers are not verified** and some are wrong: check them against the
 listed code. `ask` is the checked alternative. Without a model, or if it fails,
 chat answers from names and manifests as before.
