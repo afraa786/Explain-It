@@ -200,6 +200,31 @@ class CodeExplainerTest {
     }
 
     @Test
+    void aConstantAFunctionUsesIsSentWithIt() throws Exception {
+        Path source = temp.resolve("limit/src/Waiter.java");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, """
+            class Waiter {
+                private static final int FALLBACK_DELAY = 150;
+                private static final int UNRELATED_SETTING = 7;
+
+                int wait(String configured) {
+                    if (configured == null) return FALLBACK_DELAY;
+                    return Integer.parseInt(configured);
+                }
+            }
+            """);
+        Path root = temp.resolve("limit");
+        List<String> prompts = new ArrayList<>();
+        CodeExplainer explainer = new CodeExplainer(null, (system, user) -> {
+            prompts.add(user);
+            return "It waits 150 seconds.";
+        });
+        explainer.answer(root, ProjectMap.load(root), "how is the configured value chosen", null);
+        assertTrue(prompts.get(0).contains("FALLBACK_DELAY = 150"), prompts.get(0));
+    }
+
+    @Test
     void anUnusableChoiceFallsBackToTheNextBestFunctions() throws Exception {
         List<String> prompts = new ArrayList<>();
         CodeExplainer explainer = new CodeExplainer(null, (system, user) -> {
