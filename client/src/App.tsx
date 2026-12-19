@@ -4,6 +4,7 @@ import AnnotatedAnswer from './components/AnnotatedAnswer';
 import Dashboard from './components/Dashboard';
 import Install from './components/Install';
 import { Features, HowItWorks, Privacy } from './components/LandingSections';
+import logo from './assets/logo.png';
 
 type Page = 'home' | 'dashboard';
 
@@ -44,7 +45,9 @@ export default function App() {
       <a className="skip" href="#main">Skip to content</a>
       <header className="nav">
         <div className="wrap nav-inner">
-          <button type="button" className="wordmark" onClick={() => navigate('home')}>explain-it</button>
+          <button type="button" className="wordmark" onClick={() => navigate('home')} aria-label="Explain-it, back to the overview">
+            <img className="logo logo-nav" src={logo} alt="Explain-it" width="640" height="236" />
+          </button>
           <button
             type="button"
             className="menu-toggle"
@@ -85,7 +88,7 @@ export default function App() {
 
       <footer className="footer">
         <div className="wrap footer-inner">
-          <strong>explain-it</strong>
+          <img className="logo logo-footer" src={logo} alt="Explain-it" width="640" height="236" />
           <span>Understand what you build.</span>
           <div className="footer-links">
             <a href={REPO} target="_blank" rel="noreferrer">Source on GitHub<span className="sr-only"> (opens in a new tab)</span></a>
