@@ -49,26 +49,26 @@ export default function UploadCard({ onAnalyze, isLoading }: UploadCardProps) {
 
   return (
     <div className="max-w-2xl mx-auto px-6 py-12">
-      <div className="bg-[#1a1a1a] border border-[#2a2a2a] rounded-lg p-8">
+      <div className="bg-graphite border border-[#41292c] rounded-lg p-8">
         <div
           onDragOver={handleDragOver}
           onDragLeave={handleDragLeave}
           onDrop={handleDrop}
           className={`border-2 border-dashed rounded-lg p-12 text-center transition-colors ${
             isDragging
-              ? 'border-[#3b82f6] bg-[#1a1a2a]'
-              : 'border-[#2a2a2a] bg-[#121212]'
+              ? 'border-strawberry bg-[#41292c]'
+              : 'border-[#41292c] bg-graphite'
           }`}
         >
-          <Upload className="w-12 h-12 mx-auto mb-4 text-[#a3a3a3]" />
-          <p className="text-[#e5e5e5] mb-2">
+          <Upload className="w-12 h-12 mx-auto mb-4 text-[#bdadb2]" />
+          <p className="text-[#f5eef0] mb-2">
             Drag and drop your ZIP file here
           </p>
-          <p className="text-[#a3a3a3] text-sm mb-6">or</p>
+          <p className="text-[#bdadb2] text-sm mb-6">or</p>
           <button
             onClick={handleUploadClick}
             disabled={isLoading}
-            className="px-6 py-2 bg-[#2a2a2a] text-[#e5e5e5] rounded hover:bg-[#333333] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="px-6 py-2 bg-[#41292c] text-[#f5eef0] rounded hover:bg-plum transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             Choose File
           </button>
@@ -83,14 +83,14 @@ export default function UploadCard({ onAnalyze, isLoading }: UploadCardProps) {
 
         {selectedFile && (
           <div className="mt-6">
-            <p className="text-[#a3a3a3] text-sm mb-2">Selected file:</p>
-            <p className="text-[#e5e5e5] font-mono text-sm mb-6">
+            <p className="text-[#bdadb2] text-sm mb-2">Selected file:</p>
+            <p className="text-[#f5eef0] font-mono text-sm mb-6">
               {selectedFile.name}
             </p>
             <button
               onClick={handleAnalyze}
               disabled={isLoading}
-              className="w-full px-6 py-3 bg-[#3b82f6] text-white rounded hover:bg-[#2563eb] transition-colors disabled:opacity-50 disabled:cursor-not-allowed font-medium"
+              className="w-full px-6 py-3 bg-strawberry text-ink rounded hover:bg-fuchsia transition-colors disabled:opacity-50 disabled:cursor-not-allowed font-medium"
             >
               {isLoading ? 'Analyzing project...' : 'Analyze'}
             </button>

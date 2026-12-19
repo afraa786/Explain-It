@@ -15,16 +15,16 @@ export default function ProjectOverview({
     <Section title="Project Overview">
       <div className="space-y-4">
         <div>
-          <span className="text-[#a3a3a3] text-sm">Project Type:</span>
-          <p className="text-[#e5e5e5] font-mono">{projectType}</p>
+          <span className="text-[#bdadb2] text-sm">Project Type:</span>
+          <p className="text-[#f5eef0] font-mono">{projectType}</p>
         </div>
         <div>
-          <span className="text-[#a3a3a3] text-sm">Languages:</span>
-          <p className="text-[#e5e5e5] font-mono">{languages.join(', ')}</p>
+          <span className="text-[#bdadb2] text-sm">Languages:</span>
+          <p className="text-[#f5eef0] font-mono">{languages.join(', ')}</p>
         </div>
         <div>
-          <span className="text-[#a3a3a3] text-sm">Frameworks:</span>
-          <p className="text-[#e5e5e5] font-mono">{frameworks.join(', ')}</p>
+          <span className="text-[#bdadb2] text-sm">Frameworks:</span>
+          <p className="text-[#f5eef0] font-mono">{frameworks.join(', ')}</p>
         </div>
       </div>
     </Section>

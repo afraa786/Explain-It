@@ -12,21 +12,21 @@ export default function EntryPoints({ entryPoints }: EntryPointsProps) {
         {entryPoints.map((entry, index) => (
           <div key={index} className="space-y-2">
             <div>
-              <span className="text-[#a3a3a3] text-sm">File:</span>
-              <p className="text-[#e5e5e5] font-mono text-sm">{entry.filePath}</p>
+              <span className="text-[#bdadb2] text-sm">File:</span>
+              <p className="text-[#f5eef0] font-mono text-sm">{entry.filePath}</p>
             </div>
             <div>
-              <span className="text-[#a3a3a3] text-sm">Class:</span>
-              <p className="text-[#e5e5e5] font-mono text-sm">
+              <span className="text-[#bdadb2] text-sm">Class:</span>
+              <p className="text-[#f5eef0] font-mono text-sm">
                 {entry.className}
               </p>
             </div>
             <div>
-              <span className="text-[#a3a3a3] text-sm">Method:</span>
-              <p className="text-[#e5e5e5] font-mono text-sm">{entry.methodName}</p>
+              <span className="text-[#bdadb2] text-sm">Method:</span>
+              <p className="text-[#f5eef0] font-mono text-sm">{entry.methodName}</p>
             </div>
             {index < entryPoints.length - 1 && (
-              <div className="border-t border-[#2a2a2a] mt-4" />
+              <div className="border-t border-[#41292c] mt-4" />
             )}
           </div>
         ))}

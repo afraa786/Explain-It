@@ -13,7 +13,7 @@ export default function ResultsDisplay({ result, onReset }: ResultsDisplayProps)
       <div className="max-w-4xl mx-auto px-6 py-12">
         <button
           onClick={onReset}
-          className="mb-4 px-4 py-2 bg-blue-600 text-white rounded"
+          className="mb-4 px-4 py-2 bg-strawberry text-ink rounded"
         >
           ← Analyze Another Project
         </button>
@@ -41,17 +41,17 @@ export default function ResultsDisplay({ result, onReset }: ResultsDisplayProps)
   const projectStructure = metadata.projectStructure ?? result.projectStructure;
 
   return (
-    <div className="max-w-5xl mx-auto px-6 py-12 text-white">
+    <div className="max-w-5xl mx-auto px-6 py-12 text-[#f5eef0]">
       {/* Header */}
       <div className="mb-8">
         <button
           onClick={onReset}
-          className="mb-4 px-4 py-2 bg-blue-600 rounded"
+          className="mb-4 px-4 py-2 bg-strawberry text-ink rounded"
         >
           ← Analyze Another Project
         </button>
         <h2 className="text-3xl font-bold mb-2">Analysis Results</h2>
-        <p className="text-gray-400">{summary ?? 'Project analysis summary'}</p>
+        <p className="text-[#bdadb2]">{summary ?? 'Project analysis summary'}</p>
       </div>
 
       {/* Project Overview */}
@@ -79,7 +79,7 @@ export default function ResultsDisplay({ result, onReset }: ResultsDisplayProps)
               <p className="font-mono text-yellow-300">
                 {ep.filePath ?? 'Unknown file'}
               </p>
-              <p className="text-gray-400">
+              <p className="text-[#bdadb2]">
                 {(ep.className ?? 'Class')}.{ep.methodName ?? 'method'}()
               </p>
             </div>
@@ -92,7 +92,7 @@ export default function ResultsDisplay({ result, onReset }: ResultsDisplayProps)
         <Section title="API Routes">
           <table className="w-full text-sm">
             <thead>
-              <tr className="border-b border-gray-600">
+              <tr className="border-b border-mocha">
                 <th className="text-left">Method</th>
                 <th className="text-left">Path</th>
                 <th className="text-left">Controller</th>
@@ -100,7 +100,7 @@ export default function ResultsDisplay({ result, onReset }: ResultsDisplayProps)
             </thead>
             <tbody>
               {apiRoutes.map((r, i) => (
-                <tr key={i} className="border-b border-gray-700">
+                <tr key={i} className="border-b border-mocha">
                   <td>{r.method ?? 'N/A'}</td>
                   <td className="font-mono">{r.path ?? r.handler}</td>
                   <td>{r.controller ?? 'Unknown'}</td>
@@ -161,7 +161,7 @@ export default function ResultsDisplay({ result, onReset }: ResultsDisplayProps)
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="bg-[#1a1a1a] border border-gray-700 rounded-lg p-6 mb-6">
+    <div className="bg-graphite border border-mocha rounded-lg p-6 mb-6">
       <h3 className="text-xl font-semibold mb-4">{title}</h3>
       {children}
     </div>
@@ -171,8 +171,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 function Info({ label, value }: { label: string; value?: string | number }) {
   if (value === undefined || value === null) return null;
   return (
-    <p className="text-gray-300">
-      <span className="text-gray-400">{label}:</span> {value}
+    <p className="text-[#f5eef0]">
+      <span className="text-[#bdadb2]">{label}:</span> {value}
     </p>
   );
 }
@@ -189,7 +189,7 @@ function TagList({
   if (!items?.length) return null;
   return (
     <div className="mb-3">
-      <p className="text-gray-400 mb-1">{label}</p>
+      <p className="text-[#bdadb2] mb-1">{label}</p>
       <div className="flex flex-wrap gap-2">
         {items.map((item) => (
           <span
@@ -213,7 +213,7 @@ function DetectionList({
   return (
     <div className="space-y-2">
       {detections.map((d, i) => (
-        <div key={i} className="text-sm text-gray-300">
+        <div key={i} className="text-sm text-[#f5eef0]">
           <strong>{d.type ?? 'Issue'}:</strong> {d.description ?? 'No details'}
         </div>
       ))}

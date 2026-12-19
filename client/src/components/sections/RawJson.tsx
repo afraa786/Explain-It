@@ -12,7 +12,7 @@ export default function RawJson({ data }: RawJsonProps) {
     <div className="mb-8">
       <button
         onClick={() => setIsExpanded(!isExpanded)}
-        className="flex items-center gap-2 text-[#e5e5e5] hover:text-[#a3a3a3] transition-colors mb-4"
+        className="flex items-center gap-2 text-[#f5eef0] hover:text-[#bdadb2] transition-colors mb-4"
       >
         {isExpanded ? (
           <ChevronDown className="w-5 h-5" />
@@ -23,8 +23,8 @@ export default function RawJson({ data }: RawJsonProps) {
       </button>
 
       {isExpanded && (
-        <div className="bg-[#0f0f0f] border border-[#2a2a2a] rounded-lg p-6 overflow-x-auto">
-          <pre className="text-[#e5e5e5] font-mono text-sm">
+        <div className="bg-ink border border-[#41292c] rounded-lg p-6 overflow-x-auto">
+          <pre className="text-[#f5eef0] font-mono text-sm">
             {JSON.stringify(data, null, 2)}
           </pre>
         </div>
