@@ -1,0 +1,26 @@
+/* Sticky pill navigation. The logo is always shown; the links fold away on scroll. */
+.explain .nav-fixed { position: fixed; top: 1rem; left: 0; right: 0; z-index: 50; display: flex; justify-content: center; padding-inline: 1rem; pointer-events: none; }
+.explain .pill { position: relative; pointer-events: auto; display: flex; align-items: center; height: 4rem; padding: 0 0.5rem 0 1.1rem; background: rgba(246, 239, 240, 0.94); border: 1px solid var(--rule); border-radius: 999px; box-shadow: 0 8px 28px rgba(47, 45, 46, 0.13); }
+@supports (backdrop-filter: blur(1px)) {
+  .explain .pill { background: rgba(246, 239, 240, 0.82); backdrop-filter: blur(14px); }
+}
+.explain .pill-logo { display: flex; align-items: center; flex-shrink: 0; margin-right: 0.5rem; padding: 0; background: none; border: 0; border-radius: 999px; cursor: pointer; }
+.explain .pill-logo img { display: block; height: 2.75rem; width: auto; }
+.explain .pill-links { display: flex; align-items: center; gap: 0.25rem; overflow: hidden; white-space: nowrap; padding-right: 0.25rem; }
+.explain .pill-link { display: inline-flex; align-items: center; min-height: 2.5rem; padding: 0.4rem 0.95rem; background: none; border: 0; border-radius: 999px; color: var(--ink); font: inherit; font-size: 1rem; text-decoration: none; cursor: pointer; transition: background-color 0.15s, color 0.15s; }
+.explain .pill-link:hover { background: var(--paper-deep); color: var(--plum); text-decoration: none; }
+.explain .pill-cta { background: var(--fuchsia); color: #fff; font-weight: 600; }
+.explain .pill-cta:hover { background: var(--plum); color: #fff; }
+.explain .pill-toggle { display: grid; place-items: center; flex-shrink: 0; width: 2.75rem; height: 2.75rem; margin-left: 0.25rem; padding: 0; background: var(--paper-deep); border: 0; border-radius: 50%; color: var(--ink); cursor: pointer; transition: background-color 0.15s; }
+.explain .pill-toggle:hover { background: var(--rule); }
+.explain .pill-toggle-quiet { display: none; }
+
+.explain .pill-mobile { width: 100%; justify-content: space-between; }
+.explain .pill-sheet { position: absolute; top: calc(100% + 0.5rem); left: 0; right: 0; display: flex; flex-direction: column; gap: 0.15rem; padding: 0.5rem; background: var(--paper-raised); border: 1px solid var(--rule); border-radius: 1.25rem; box-shadow: 0 12px 32px rgba(47, 45, 46, 0.16); }
+.explain .pill-sheet .pill-link { justify-content: flex-start; width: 100%; border-radius: 0.75rem; }
+.explain .pill-sheet .pill-cta { justify-content: center; margin-top: 0.25rem; }
+
+@media (max-width: 40rem) {
+  .explain .nav-fixed { top: 0.75rem; padding-inline: 0.75rem; }
+  .explain .pill-logo img { height: 2.5rem; }
+}
