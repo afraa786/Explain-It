@@ -1,0 +1,22 @@
+.explain .install-body { display: grid; gap: 1.75rem; min-width: 0; }
+.explain .install-main { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1.1rem 1.25rem; background: var(--code-bg); color: var(--code-text); border-radius: 0.5rem; }
+.explain .install-main code { font-size: 1rem; overflow-wrap: anywhere; }
+.explain .prompt { color: var(--code-dim); user-select: none; }
+.explain .commands-title { font-size: var(--step-0); font-weight: 650; }
+.explain .commands { border-top: 1px solid var(--rule); }
+.explain .command-row { display: grid; grid-template-columns: minmax(12rem, 20rem) minmax(0, 1fr) auto; gap: 0.5rem 1.5rem; align-items: center; padding: 0.9rem 0; border-bottom: 1px solid var(--rule); }
+.explain .command-row dt code { font-size: 0.9375rem; font-weight: 500; overflow-wrap: anywhere; }
+.explain .command-row dd { color: var(--ink-soft); font-size: 0.9375rem; }
+
+.explain .copy { display: inline-flex; align-items: center; gap: 0.4rem; min-height: 2.5rem; padding: 0.3rem 0.8rem; border: 1px solid var(--rule); border-radius: 0.25rem; background: transparent; color: var(--ink); font-size: 0.875rem; font-weight: 500; cursor: pointer; transition: background-color 0.15s, border-color 0.15s; }
+.explain .copy:hover { background: var(--paper-deep); border-color: var(--field-border); }
+.explain .on-dark .copy { border-color: rgba(255, 255, 255, 0.28); color: var(--code-text); }
+.explain .on-dark .copy:hover { background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.5); }
+
+@media (max-width: 52rem) {
+  .explain .command-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .explain .command-row dd { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (max-width: 30rem) {
+  .explain .install-main { flex-direction: column; align-items: stretch; }
+}
