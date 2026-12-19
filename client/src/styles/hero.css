@@ -1,4 +1,5 @@
-.explain .hero { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 3rem 4rem; align-items: start; padding-block: clamp(3rem, 7vw, 6rem) var(--space-section); }
+.explain .hero { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: 3rem 3.5rem; align-items: start; padding-block: clamp(3rem, 7vw, 6rem) var(--space-section); }
+.explain .hero h1 { font-size: clamp(2.375rem, 4.6vw, 3.75rem); }
 .explain .hero-text { display: grid; gap: 1.5rem; align-content: start; }
 .explain .lede { font-size: var(--step-1); line-height: 1.5; letter-spacing: -0.01em; }
 .explain .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.5rem; }
@@ -9,6 +10,7 @@
 .explain .answer-question { font-size: var(--step-1); font-weight: 650; letter-spacing: -0.015em; }
 .explain .answer-text { font-size: 1.125rem; line-height: 1.7; max-width: 52ch; }
 .explain .answer-text code { font-size: 0.9375rem; background: var(--paper-deep); padding: 0.1rem 0.35rem; border-radius: 0.25rem; }
+.explain .nowrap { white-space: nowrap; }
 .explain .cite { display: inline-grid; place-items: center; min-width: 1.5rem; height: 1.5rem; margin-inline: 0.1rem; padding: 0 0.35rem; vertical-align: 0.1em; border: 0; border-radius: 0.25rem; background: var(--paper-deep); color: var(--plum); font: 600 0.8125rem var(--mono); cursor: pointer; transition: background-color 0.15s, color 0.15s; }
 .explain .cite:hover { background: var(--rule); }
 .explain .cite[aria-pressed='true'] { background: var(--plum); color: #fff; }

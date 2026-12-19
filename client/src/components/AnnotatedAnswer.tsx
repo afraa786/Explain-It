@@ -61,8 +61,8 @@ export default function AnnotatedAnswer() {
         <p className="answer-ask"><code>$ explainit chat .</code></p>
         <p className="answer-question">What does bookService do?</p>
         <p className="answer-text">
-          It exposes two functions. <code>findBook</code> looks a book up by its id {cite(1)}.{' '}
-          <code>addBook</code> creates a book and adds it to the list {cite(2)}.
+          It exposes two functions. <code>findBook</code> looks a book up by its id <span className="nowrap">{cite(1)}.</span>{' '}
+          <code>addBook</code> creates a book and adds it to the list <span className="nowrap">{cite(2)}.</span>
         </p>
       </div>
       <div className="source on-dark">

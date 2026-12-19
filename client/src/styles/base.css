@@ -26,6 +26,7 @@
 .explain .section { padding-block: var(--space-section); }
 .explain .section + .section { border-top: 1px solid var(--rule); }
 .explain .section-grid { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 1.5rem 4rem; align-items: start; }
+.explain .section-intro { display: grid; gap: 1rem; align-content: start; }
 .explain .fine { color: var(--ink-soft); font-size: 0.9375rem; }
 .explain .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 

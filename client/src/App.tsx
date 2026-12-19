@@ -1,108 +1,98 @@
 import { useState } from 'react';
-import { ArrowDownRight, ArrowRight, Check, ChevronRight, Copy, Github, Layers3, Menu, Search, Terminal, X } from 'lucide-react';
+import { Menu, X } from 'lucide-react';
+import AnnotatedAnswer from './components/AnnotatedAnswer';
+import Dashboard from './components/Dashboard';
+import Install from './components/Install';
+import { Features, HowItWorks, Privacy } from './components/LandingSections';
 
 type Page = 'home' | 'dashboard';
-type Snapshot = {
-  name: string; status: string; ecosystem: string; fileCount: number; symbolCount: number; relationshipCount: number;
-  languages: string[]; files: { path: string; language: string; status: string }[];
-  relationships: { source: string; target: string; type: string }[];
-};
-type SearchResult = { snippets: { path: string; startLine: number; endLine: number; content: string }[]; warnings: string[] };
-type Answer = { status: string; text: string };
-const dashboardApi = 'http://127.0.0.1:8080/api/dashboard';
 
-function CopyCommand({ command }: { command: string }) {
-  const [state, setState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  async function copy() {
-    try { await navigator.clipboard.writeText(command); setState('copied'); }
-    catch { setState('failed'); }
-  }
-  return <div className="command"><span><i>$</i> {command}</span>
-    <button onClick={copy} aria-label={`Copy ${command}`}>{state === 'copied' ? <Check size={16}/> : <Copy size={16}/>} {state === 'copied' ? 'Copied' : state === 'failed' ? 'Copy failed' : 'Copy'}</button>
-  </div>;
-}
+const REPO = 'https://github.com/afraa786/Explain-It';
 
-function Landing({ navigate }: { navigate: (page: Page) => void }) {
-  return <>
-    <section className="hero wrap" id="overview">
-      <div className="hero-copy"><div className="eyebrow"><span className="pulse"/> LOCAL-FIRST CODE INTELLIGENCE <span className="tag">OPEN SOURCE</span></div>
-        <h1>Understand any codebase.<br/><em>Ask anything.</em></h1>
-        <p>A local-first CLI that scans a projects folder, identifies its technologies, languages, frameworks and tools, and answers questions about the code.</p>
-        <p>Chat answers from the code's structure and cites file and line. Model text is optional and labelled unverified.</p>
-        <div className="hero-actions"><button className="button primary" onClick={() => navigate('dashboard')}>Open dashboard <ArrowRight size={16}/></button><a className="button secondary" href="https://github.com/afraa786/Explain-It" target="_blank" rel="noreferrer"><Github size={16}/> View on GitHub</a></div>
-        <p className="example-note">The dashboard runs locally with the CLI; this hosted page cannot access your projects.</p>
-        <div className="hero-note"><span>01</span> YOUR CODE STAYS YOURS <span className="line"/> BUILT FOR DEVELOPERS</div>
+function Hero({ onDashboard }: { onDashboard: () => void }) {
+  return (
+    <section className="wrap hero" aria-labelledby="hero-title">
+      <div className="hero-text">
+        <h1 id="hero-title">Ask your codebase a question. Get the file and line back.</h1>
+        <p className="lede">
+          Explain-It scans a folder on your machine, works out what each project is built with, and answers
+          questions about the code. Every answer points to the lines it came from.
+        </p>
+        <div className="actions">
+          <a className="btn btn-primary" href="#install">Install the CLI</a>
+          <button type="button" className="btn btn-quiet" onClick={onDashboard}>Open the dashboard</button>
+        </div>
+        <p className="fine">The dashboard runs on your machine with the CLI. This hosted page cannot see your projects.</p>
       </div>
-      <div className="terminal hero-terminal"><div className="terminal-bar"><div className="dots"><b/><b/><b/></div><span>GET STARTED / TERMINAL</span><Terminal size={14}/></div>
-        <div className="terminal-body"><div className="small-label">INSTALL THE CLI <span className="tag">v0.1.3</span></div><CopyCommand command="npm install -g @appu_chippo/explainit"/>
-          <div className="small-label space">OPENS A MENU: SCAN, INDEX, CHAT, DOCTOR</div><CopyCommand command="explainit"/>
-          <div className="small-label space">CHECKS JAVA, OLLAMA AND MODELS</div><CopyCommand command="explainit doctor"/>
-          <div className="small-label space">TECHNOLOGIES, LANGUAGES AND FRAMEWORKS ACROSS ALL PROJECTS</div><CopyCommand command="explainit scan <projects-folder>"/>
-          <div className="small-label space">OPTIONAL: BUILD THE SEARCH INDEX</div><CopyCommand command="explainit index <projects-folder>"/>
-          <div className="small-label space">ASK QUESTIONS; ANSWERS CITE FILE AND LINE</div><CopyCommand command="explainit chat <projects-folder>"/>
-          <div className="small-label space">LIST THE COMMANDS</div><CopyCommand command="explainit --help"/>
-          <div className="small-label space">OR RUN DIRECTLY</div><CopyCommand command="npx @appu_chippo/explainit"/>
-          <p className="terminal-foot">Requires Node.js 18+ and Java 17+. Scan and chat answers work without Ollama; Ollama only adds optional model-written wording. <a className="tag" href="https://www.npmjs.com/package/@appu_chippo/explainit" target="_blank" rel="noreferrer">npm package ↗</a></p>
-        </div></div>
+      <AnnotatedAnswer />
     </section>
-    <div className="ticker"><div className="wrap"><span>FROM QUESTIONS</span><span className="ticker-line"/><span>TO VERIFIED SOURCE</span><span className="ticker-line"/><span>WITHOUT LEAVING YOUR TERMINAL</span></div></div>
-    <section className="section wrap" id="how"><div className="section-head"><div><div className="eyebrow">01 / THE WORKFLOW</div><h2>Get oriented, faster.</h2></div><p>Less time navigating unfamiliar files.<br/>More time understanding what matters.</p></div>
-      <div className="steps">{[['01','Install Explain-It','Install the latest published CLI from npm or build it from source.'],['02','Point it at a folder','Scan or chat with a projects folder. Chat needs no index.'],['03','Ask better questions','Follow the file and line citations back to source.']].map(([n,title,body]) => <article key={n}><div className="step-number">{n} <ArrowDownRight size={18}/></div><h3>{title}</h3><p>{body}</p></article>)}</div>
-    </section>
-    <section className="section wrap capabilities" id="capabilities"><div className="section-head"><div><div className="eyebrow">02 / UNDER THE HOOD</div><h2>A clearer view of your code.</h2></div><p>Built around evidence, not guesses.</p></div>
-      <div className="feature-grid">{[['Architecture & dependencies','Explore indexed symbols and their detected relationships.'],['Multi-language indexing','Index supported languages across your codebase.'],['Hybrid retrieval','Combine lexical and semantic retrieval when local embeddings are available.'],['Grounded answers','Get source references with file paths and line ranges.'],['Terminal assistant','Ask questions in an interactive, local-first workflow.'],['Your choice of inference','Use local Ollama, or explicitly approve a hosted request in the CLI.']].map(([title,body],i)=><article key={title}><span className="feature-index">0{i+1} / <Layers3 size={15}/></span><h3>{title}</h3><p>{body}</p></article>)}</div>
-    </section>
-    <section className="section wrap split" id="privacy"><div><div className="eyebrow">03 / BUILT ON TRUST</div><h2>Your code.<br/><em>Your context.</em></h2><p>Local mode keeps project analysis and inference on your machine. The CLI asks for explicit approval before sending retrieved evidence to a hosted provider.</p><button className="text-link" onClick={()=>navigate('dashboard')}>Explore the local dashboard <ArrowRight size={16}/></button></div>
-      <div className="terminal example"><div className="terminal-bar"><div className="dots"><b/><b/><b/></div><span>EXAMPLE OUTPUT</span><Terminal size={14}/></div><pre><span>$</span> explainit chat .{'\n\n'}<span>&gt;</span> what is the main logic written{'\n\n'}Its manifest describes it as "REST API for a book library" [1].{'\n\n'}Services: bookService declares findBook, addBook [2].{'\n'}Flow: books -&gt; bookService [3].{'\n'}It is started from server.js [4].{'\n\n'}<small>[1] package.json:3{'\n'}[2] src/services/bookService.js:1{'\n'}[3] src/routes/books.js:1{'\n'}[4] src/server.js:1</small></pre><div className="example-note">Shortened output from a small sample Express project.</div></div>
-    </section>
-    <section className="section wrap" id="repository"><div className="section-head"><div><div className="eyebrow">04 / PROJECT REPOSITORY</div><h2>Find Explain-It on GitHub.</h2><p>Explore the source code and documentation at afraa786/Explain-It.</p></div><a className="button secondary" href="https://github.com/afraa786/Explain-It" target="_blank" rel="noreferrer"><Github size={16}/> View repository <ArrowRight size={16}/></a></div></section>
-  </>;
-}
-
-function Dashboard() {
-  const [token, setToken] = useState('');
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [search, setSearch] = useState('');
-  const [results, setResults] = useState<SearchResult | null>(null);
-  const [question, setQuestion] = useState('');
-  const [answer, setAnswer] = useState<Answer | null>(null);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  async function call<T>(path: string, value?: string): Promise<T> {
-    const response = await fetch(`${dashboardApi}/${path}`, { method: value === undefined ? 'GET' : 'POST',
-      headers: { Authorization: `Bearer ${token}`, ...(value === undefined ? {} : { 'Content-Type': 'application/json' }) },
-      ...(value === undefined ? {} : { body: JSON.stringify({ question: value }) }) });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
-    return data as T;
-  }
-  async function run(action: () => Promise<void>) {
-    setBusy(true); setError('');
-    try { await action(); } catch (err) { setError(err instanceof Error ? err.message : 'Request failed'); }
-    finally { setBusy(false); }
-  }
-  return <main className="wrap dashboard"><div className="dashboard-head"><div><div className="eyebrow">LOCAL WORKSPACE / DASHBOARD</div><h1>Codebase intelligence<span>.</span></h1><p>Inspect a configured project’s last complete CLI index. Run this frontend at localhost:5173 to connect.</p></div><span className="local-badge"><span/> LOCAL ONLY</span></div>
-    <div className="connection panel"><div><h3>Connect to your project</h3><p>Start the local Java server with a configured project path and access token. <a href="https://github.com/afraa786/Explain-It#local-dashboard" target="_blank" rel="noreferrer">Setup instructions ↗</a></p></div>
-      <form onSubmit={e=>{e.preventDefault(); void run(async()=>{ setSnapshot(null); setResults(null); setAnswer(null); setSnapshot(await call<Snapshot>('snapshot')); });}}><label htmlFor="access">Local access token</label><div className="input-row"><input id="access" type="password" autoComplete="off" value={token} disabled={busy} onChange={e=>{setToken(e.target.value); setSnapshot(null); setResults(null); setAnswer(null); setError('');}} placeholder="Enter your local token"/><button className="button primary" disabled={busy || !token}>Connect <ArrowRight size={15}/></button></div></form></div>
-    {error && <div className="notice error" role="alert">{error}</div>}
-    {!snapshot ? <div className="empty panel"><Terminal size={25}/><h3>Your project, once connected.</h3><p>No project data is loaded. Configure a local server and connect using your token.</p></div> : <>
-      <div className="snapshot-bar"><div><div className="small-label">ACTIVE PROJECT</div><h2>{snapshot.name}</h2><p>{snapshot.ecosystem} · Last complete index; files may have changed since indexing.</p></div><span className="status">{snapshot.status}</span></div>
-      <div className="stats"><article><span>INDEXED FILES</span><strong>{snapshot.fileCount}</strong></article><article><span>SYMBOLS</span><strong>{snapshot.symbolCount}</strong></article><article><span>RELATIONSHIPS</span><strong>{snapshot.relationshipCount}</strong></article><article><span>DETECTED LANGUAGES</span><strong className="languages">{snapshot.languages.join(', ') || 'None'}</strong></article></div>
-      <div className="dashboard-grid"><section className="panel explorer"><div className="panel-heading"><div><div className="eyebrow">01 / PROJECT EXPLORER</div><h3>Indexed files</h3></div><span>UP TO 500</span></div><div className="file-list">{snapshot.files.length ? snapshot.files.map(file=><div key={file.path}><span className="file-icon">◇</span><code>{file.path}</code><small>{file.language}</small></div>) : <p>No indexed files.</p>}</div></section>
-        <section className="panel graph"><div className="panel-heading"><div><div className="eyebrow">02 / ARCHITECTURE</div><h3>Detected relationships</h3></div><span>UP TO 100</span></div><p className="muted">Parsed relationships from the index, not a complete architecture diagram.</p><div className="edge-list">{snapshot.relationships.length ? snapshot.relationships.map((edge,i)=><div className="edge" key={`${edge.source}-${edge.target}-${i}`}><code>{edge.source}</code><span>{edge.type} →</span><code>{edge.target}</code></div>) : <p>No relationships indexed.</p>}</div></section></div>
-      <div className="dashboard-grid"><section className="panel"><div className="eyebrow">03 / VERIFIED RETRIEVAL</div><h3>Search code</h3><p className="muted">Lexical search returns hash-verified source snippets.</p><form className="input-row" onSubmit={e=>{e.preventDefault(); void run(async()=>{setResults(null); setResults(await call<SearchResult>('search',search));});}}><input aria-label="Search code" value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search symbols or concepts" maxLength={2000}/><button className="icon-button" disabled={busy || !search.trim()} aria-label="Search"><Search size={18}/></button></form>{results && <div className="search-results">{results.warnings.map(w=><p className="muted" key={w}>{w}</p>)}{results.snippets.length ? results.snippets.map(s=><article key={`${s.path}:${s.startLine}`}><strong>{s.path}:{s.startLine}-{s.endLine}</strong><pre>{s.content}</pre></article>) : <p>No verified matches found.</p>}</div>}</section>
-        <section className="panel"><div className="eyebrow">04 / LOCAL ASSISTANT</div><h3>Ask your codebase</h3><p className="muted">Uses local Ollama and validated citations. Each question is independent.</p><form onSubmit={e=>{e.preventDefault(); void run(async()=>{setAnswer(null); setAnswer(await call<Answer>('ask',question));});}}><textarea aria-label="Question" value={question} onChange={e=>setQuestion(e.target.value)} placeholder="How does this project work?" maxLength={2000}/><button className="button primary" disabled={busy || !question.trim()}>Ask locally <ArrowRight size={15}/></button></form>{answer && <div className="answer"><span>{answer.status}</span><pre>{answer.text}</pre></div>}</section></div>
-      <p className="supported">Parser support includes Java, JavaScript, TypeScript, Python, Go, Kotlin and C#. Detection is heuristic and varies by language.</p>
-    </>}
-  </main>;
+  );
 }
 
 export default function App() {
   const [page, setPage] = useState<Page>('home');
   const [menu, setMenu] = useState(false);
-  function navigate(next: Page) { setPage(next); setMenu(false); window.scrollTo(0,0); }
-  return <div className="site"><header className="nav"><div className="wrap nav-inner"><button className="brand" onClick={()=>navigate('home')}><span className="brand-mark">&gt;_</span> explain<span>-</span>it <small> / CODE INTELLIGENCE</small></button><button className="menu-toggle" onClick={()=>setMenu(!menu)} aria-label={menu ? 'Close navigation' : 'Open navigation'} aria-expanded={menu}>{menu ? <X/> : <Menu/>}</button><nav className={menu ? 'nav-links open' : 'nav-links'} aria-label="Main navigation"><button onClick={()=>navigate('home')}>Overview</button><a href="https://github.com/afraa786/Explain-It" target="_blank" rel="noreferrer">GitHub ↗</a><button className="nav-cta" onClick={()=>navigate('dashboard')}>Dashboard <ChevronRight size={15}/></button></nav></div></header>
-    {page === 'home' ? <main><Landing navigate={navigate}/></main> : <Dashboard/>}
-    <footer><div className="wrap footer-inner"><span className="brand-mark">&gt;_</span><strong>explain-it</strong><span>UNDERSTAND WHAT YOU BUILD.</span><div><button onClick={()=>navigate('home')}>Overview</button><a href="https://github.com/afraa786/Explain-It" target="_blank" rel="noreferrer">GitHub ↗</a></div></div></footer>
-  </div>;
+
+  function navigate(next: Page) {
+    setPage(next);
+    setMenu(false);
+    window.scrollTo(0, 0);
+  }
+
+  return (
+    <div className="explain">
+      <a className="skip" href="#main">Skip to content</a>
+      <header className="nav">
+        <div className="wrap nav-inner">
+          <button type="button" className="wordmark" onClick={() => navigate('home')}>explain-it</button>
+          <button
+            type="button"
+            className="menu-toggle"
+            onClick={() => setMenu(!menu)}
+            aria-label={menu ? 'Close navigation' : 'Open navigation'}
+            aria-expanded={menu}
+            aria-controls="site-nav"
+          >
+            {menu ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
+          </button>
+          <nav id="site-nav" className={menu ? 'nav-links open' : 'nav-links'} aria-label="Main navigation">
+            {page === 'home' ? (
+              <>
+                <a href="#install" onClick={() => setMenu(false)}>Install</a>
+                <a href="#how" onClick={() => setMenu(false)}>How it works</a>
+                <a href="#privacy" onClick={() => setMenu(false)}>Privacy</a>
+              </>
+            ) : (
+              <button type="button" onClick={() => navigate('home')}>Back to overview</button>
+            )}
+            <a href={REPO} target="_blank" rel="noreferrer">GitHub<span className="sr-only"> (opens in a new tab)</span></a>
+            {page === 'home' && <button type="button" className="btn btn-quiet" onClick={() => navigate('dashboard')}>Dashboard</button>}
+          </nav>
+        </div>
+      </header>
+
+      {page === 'home' ? (
+        <main id="main">
+          <Hero onDashboard={() => navigate('dashboard')} />
+          <Install />
+          <HowItWorks />
+          <Features />
+          <Privacy onDashboard={() => navigate('dashboard')} />
+        </main>
+      ) : (
+        <Dashboard />
+      )}
+
+      <footer className="footer">
+        <div className="wrap footer-inner">
+          <strong>explain-it</strong>
+          <span>Understand what you build.</span>
+          <div className="footer-links">
+            <a href={REPO} target="_blank" rel="noreferrer">Source on GitHub<span className="sr-only"> (opens in a new tab)</span></a>
+            <a href="https://www.npmjs.com/package/@appu_chippo/explainit" target="_blank" rel="noreferrer">npm package<span className="sr-only"> (opens in a new tab)</span></a>
+          </div>
+        </div>
+      </footer>
+    </div>
+  );
 }
