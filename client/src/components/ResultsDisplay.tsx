@@ -194,7 +194,9 @@ function TagList({
         {items.map((item) => (
           <span
             key={item}
-            className={`px-2 py-1 bg-${color}-900/50 text-${color}-200 rounded text-sm`}
+            className={`px-2 py-1 rounded text-sm ${
+              color === 'red' ? 'bg-red-900/50 text-red-200' : 'bg-plum/60 text-[#f5eef0]'
+            }`}
           >
             {item}
           </span>
