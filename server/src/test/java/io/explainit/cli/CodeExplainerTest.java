@@ -174,6 +174,32 @@ class CodeExplainerTest {
     }
 
     @Test
+    void aConstructorDoesNotOutrankTheFunctionThatDoesTheWork() throws Exception {
+        Path source = temp.resolve("gate/src/Gateway.java");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, """
+            class Gateway {
+                private final int limit;
+                private final int requests;
+
+                Gateway(int limit, int requests) {
+                    this.limit = limit;
+                    this.requests = requests;
+                }
+
+                boolean admit(int requests) {
+                    return requests <= limit;
+                }
+            }
+            """);
+        Path root = temp.resolve("gate");
+        CodeExplainer explainer = new CodeExplainer(null, (system, user) -> "x");
+        List<CodeExplainer.Unit> units = CodeExplainer.units(root, ProjectMap.load(root));
+        List<CodeExplainer.Unit> ranked = explainer.rank(root, units, "how does the gateway limit requests", null, java.util.Set.of());
+        assertEquals("admit", ranked.get(0).name(), ranked.toString());
+    }
+
+    @Test
     void anUnusableChoiceFallsBackToTheNextBestFunctions() throws Exception {
         List<String> prompts = new ArrayList<>();
         CodeExplainer explainer = new CodeExplainer(null, (system, user) -> {

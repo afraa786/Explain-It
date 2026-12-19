@@ -49,6 +49,8 @@ final class CodeExplainer {
             + "(?:\\([^)]*\\)|[\\w$]+)\\s*(?::[^=]+)?=>)");
     private static final Pattern NAMED = Pattern.compile("(?<![@\\w$])([A-Za-z_$][\\w$]*)\\s*\\(");
     private static final int CANDIDATES = 25;
+    /** How much a constructor or a block of fields counts for, against a function with the same score. */
+    private static final double SETUP_CODE_WEIGHT = 0.6;
     private static final String PICK = """
         You are looking for the code that answers a question about a codebase. Below are functions you
         have not read yet, one per line with its file. Choose the 3 most likely to hold the answer.
@@ -420,6 +422,13 @@ final class CodeExplainer {
                 .forEach(unit -> scores.merge(unit, 1.0, Double::sum));
         }
         skip.forEach(scores::remove);
+        // A constructor or a block of fields repeats the class name and so scores like the class's real
+        // functions, yet it rarely holds the answer and it uses up the room for the ones that do.
+        for (Unit unit : units) {
+            if (scores.containsKey(unit) && (unit.name().equals("fields") || unit.name().equals(baseName(unit.path())))) {
+                scores.put(unit, scores.get(unit) * SETUP_CODE_WEIGHT);
+            }
+        }
         return units.stream().filter(unit -> scores.getOrDefault(unit, 0.0) > 0)
             .sorted(Comparator.comparingDouble((Unit unit) -> -scores.get(unit))
                 .thenComparing(Unit::path).thenComparingInt(Unit::line)).toList();
@@ -481,6 +490,10 @@ final class CodeExplainer {
         return found;
     }
 
+    private static String baseName(String path) {
+        return path.substring(path.lastIndexOf('/') + 1).replaceAll("\\..*", "");
+    }
+
     /** How much of the question's wording each function carries; rare words count for more. */
     private static Map<Unit, Double> words(List<Unit> units, String question) {
         Set<String> terms = terms(question);
@@ -488,8 +501,7 @@ final class CodeExplainer {
         Map<Unit, Set<String>> names = new HashMap<>();
         Map<Unit, Set<String>> bodies = new HashMap<>();
         for (Unit unit : units) {
-            String file = unit.path().substring(unit.path().lastIndexOf('/') + 1).replaceAll("\\..*", "");
-            names.put(unit, terms(file + " " + unit.name()));
+            names.put(unit, terms(baseName(unit.path()) + " " + unit.name()));
             bodies.put(unit, terms(unit.text()));
         }
         Map<Unit, Double> scores = new HashMap<>();
