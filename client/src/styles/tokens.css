@@ -1,0 +1,37 @@
+/* Design tokens. The five brand colours are the palette; the rest are tints and shades of them. */
+:root {
+  --graphite: #2f2d2e;
+  --mocha: #41292c;
+  --plum: #792359;
+  --fuchsia: #d72483;
+  --strawberry: #fd3e81;
+
+  --paper: #f6eff0;
+  --paper-raised: #fbf7f8;
+  --paper-deep: #ecdfe2;
+  --ink: #2f2d2e;
+  --ink-soft: #5f5155;
+  --rule: #d9c6cb;
+  --field-border: #85727a;
+
+  --code-bg: #2f2d2e;
+  --code-text: #f3e9ec;
+  --code-dim: #a69aa0;
+  --code-keyword: #ff9cc0;
+  --code-string: #e9bfd0;
+  --code-hit: rgba(253, 62, 129, 0.22);
+  --code-rule: rgba(255, 255, 255, 0.1);
+
+  --sans: 'Bricolage Grotesque', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  --step--1: 0.875rem;
+  --step-0: 1.0625rem;
+  --step-1: 1.3125rem;
+  --step-2: 1.75rem;
+  --step-3: clamp(1.75rem, 3.2vw, 2.5rem);
+  --step-4: clamp(2.375rem, 5.4vw, 4.125rem);
+
+  --space-section: clamp(3.5rem, 8vw, 6.5rem);
+  --radius: 0.375rem;
+}
