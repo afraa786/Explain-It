@@ -42,17 +42,8 @@
 .explain .btn-quiet { background: transparent; border-color: var(--ink); color: var(--ink); }
 .explain .btn-quiet:hover:not(:disabled) { background: var(--ink); color: var(--paper); }
 
-.explain .nav { border-bottom: 1px solid var(--rule); }
-.explain .nav-inner { min-height: 5rem; display: flex; align-items: center; justify-content: space-between; gap: 1.5rem; position: relative; }
-.explain .wordmark { background: none; border: 0; padding: 0; color: var(--ink); font-weight: 750; font-size: 1.375rem; letter-spacing: -0.04em; cursor: pointer; }
 .explain .logo { display: block; width: auto; max-width: 100%; }
-.explain .logo-nav { height: 3.5rem; }
 .explain .logo-footer { height: 3rem; }
-.explain .nav-links { display: flex; align-items: center; gap: 1.75rem; }
-.explain .nav-links a, .explain .nav-links button:not(.btn) { background: none; border: 0; padding: 0.25rem 0; color: var(--ink); font-size: 1rem; text-decoration: none; cursor: pointer; }
-.explain .nav-links a:hover, .explain .nav-links button:not(.btn):hover { color: var(--plum); text-decoration: underline; }
-.explain .nav-links .btn { min-height: 2.5rem; padding-block: 0.4rem; }
-.explain .menu-toggle { display: none; background: none; border: 0; color: var(--ink); padding: 0.5rem; margin-right: -0.5rem; cursor: pointer; }
 
 .explain .footer { border-top: 1px solid var(--rule); padding-block: 2.5rem; color: var(--ink-soft); font-size: 0.9375rem; }
 .explain .footer-inner { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.75rem 2rem; }
@@ -63,13 +54,11 @@
 }
 @media (max-width: 40rem) {
   .explain .wrap { width: calc(100% - 2.25rem); }
-  .explain .logo-nav { height: 2.75rem; }
-  .explain .menu-toggle { display: block; }
-  .explain .nav-links { display: none; position: absolute; top: 100%; left: -1.125rem; right: -1.125rem; z-index: 5; flex-direction: column; align-items: stretch; gap: 0.5rem; padding: 1rem 1.125rem 1.5rem; background: var(--paper); border-bottom: 1px solid var(--rule); }
-  .explain .nav-links.open { display: flex; }
-  .explain .nav-links a, .explain .nav-links button:not(.btn) { text-align: left; padding: 0.6rem 0; }
   .explain .footer-links { margin-left: 0; width: 100%; }
 }
 @media (prefers-reduced-motion: reduce) {
   .explain * { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
 }
+
+.explain .nav-spacer { height: 5.5rem; }
+.explain section[id] { scroll-margin-top: 6rem; }

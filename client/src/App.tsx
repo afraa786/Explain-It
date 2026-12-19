@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Menu, X } from 'lucide-react';
+import { AnimatedNav, type NavItem } from '@/components/ui/navigation-menu';
 import AnnotatedAnswer from './components/AnnotatedAnswer';
 import Dashboard from './components/Dashboard';
 import Install from './components/Install';
@@ -32,47 +32,31 @@ function Hero({ onDashboard }: { onDashboard: () => void }) {
 
 export default function App() {
   const [page, setPage] = useState<Page>('home');
-  const [menu, setMenu] = useState(false);
 
   function navigate(next: Page) {
     setPage(next);
-    setMenu(false);
     window.scrollTo(0, 0);
   }
+
+  const items: NavItem[] =
+    page === 'home'
+      ? [
+          { kind: 'link', label: 'Install', href: '#install' },
+          { kind: 'link', label: 'How it works', href: '#how' },
+          { kind: 'link', label: 'Privacy', href: '#privacy' },
+          { kind: 'link', label: 'GitHub', href: REPO, external: true },
+          { kind: 'action', label: 'Dashboard', onSelect: () => navigate('dashboard'), emphasis: true },
+        ]
+      : [
+          { kind: 'action', label: 'Back to overview', onSelect: () => navigate('home') },
+          { kind: 'link', label: 'GitHub', href: REPO, external: true },
+        ];
 
   return (
     <div className="explain">
       <a className="skip" href="#main">Skip to content</a>
-      <header className="nav">
-        <div className="wrap nav-inner">
-          <button type="button" className="wordmark" onClick={() => navigate('home')} aria-label="Explain-it, back to the overview">
-            <img className="logo logo-nav" src={logo} alt="Explain-it" width="640" height="236" />
-          </button>
-          <button
-            type="button"
-            className="menu-toggle"
-            onClick={() => setMenu(!menu)}
-            aria-label={menu ? 'Close navigation' : 'Open navigation'}
-            aria-expanded={menu}
-            aria-controls="site-nav"
-          >
-            {menu ? <X aria-hidden="true" /> : <Menu aria-hidden="true" />}
-          </button>
-          <nav id="site-nav" className={menu ? 'nav-links open' : 'nav-links'} aria-label="Main navigation">
-            {page === 'home' ? (
-              <>
-                <a href="#install" onClick={() => setMenu(false)}>Install</a>
-                <a href="#how" onClick={() => setMenu(false)}>How it works</a>
-                <a href="#privacy" onClick={() => setMenu(false)}>Privacy</a>
-              </>
-            ) : (
-              <button type="button" onClick={() => navigate('home')}>Back to overview</button>
-            )}
-            <a href={REPO} target="_blank" rel="noreferrer">GitHub<span className="sr-only"> (opens in a new tab)</span></a>
-            {page === 'home' && <button type="button" className="btn btn-quiet" onClick={() => navigate('dashboard')}>Dashboard</button>}
-          </nav>
-        </div>
-      </header>
+      <AnimatedNav logo={logo} logoAlt="Explain-it" items={items} onLogo={() => navigate('home')} />
+      <div className="nav-spacer" aria-hidden="true" />
 
       {page === 'home' ? (
         <main id="main">

@@ -1,4 +1,4 @@
-.explain .hero { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: 3rem 3.5rem; align-items: start; padding-block: clamp(3rem, 7vw, 6rem) var(--space-section); }
+.explain .hero { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 7fr); gap: 3rem 3.5rem; align-items: start; padding-block: clamp(1.5rem, 4vw, 3rem) var(--space-section); }
 .explain .hero h1 { font-size: clamp(2.375rem, 4.6vw, 3.75rem); }
 .explain .hero-text { display: grid; gap: 1.5rem; align-content: start; }
 .explain .lede { font-size: var(--step-1); line-height: 1.5; letter-spacing: -0.01em; }
