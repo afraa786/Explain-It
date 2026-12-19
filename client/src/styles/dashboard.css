@@ -34,7 +34,7 @@
 .explain .listing-row:first-child, .explain .listing-edge:first-child { border-top: 0; }
 .explain .listing-row code, .explain .listing-edge code { overflow-wrap: anywhere; }
 .explain .listing-row span { margin-left: auto; color: var(--code-dim); flex-shrink: 0; }
-.explain .listing-edge { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; }
+.explain .listing-edge { display: grid; grid-template-columns: minmax(0, 1fr) 5.5rem minmax(0, 1fr); align-items: center; }
 .explain .listing-edge span { color: var(--code-keyword); text-align: center; }
 .explain .listing-empty { padding: 1rem; color: var(--code-dim); }
 
